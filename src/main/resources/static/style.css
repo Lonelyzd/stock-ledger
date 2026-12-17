@@ -573,3 +573,13 @@ body {
 .tag-chip:hover {
     opacity: 0.8;
 }
+
+/* 费率设置与交易费用试算提示 */
+.fee-estimate {
+    margin: 4px 0 0;
+    line-height: 1.6;
+}
+
+.unit-tip {
+    margin-left: 8px;
+}

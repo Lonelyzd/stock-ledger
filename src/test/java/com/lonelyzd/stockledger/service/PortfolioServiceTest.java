@@ -7,6 +7,7 @@ import com.lonelyzd.stockledger.dto.PortfolioResponse;
 import com.lonelyzd.stockledger.dto.StockMetrics;
 import com.lonelyzd.stockledger.dto.Quote;
 import com.lonelyzd.stockledger.repo.PortfolioRepository;
+import com.lonelyzd.stockledger.repo.UserSettingsRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -42,7 +43,10 @@ class PortfolioServiceTest {
             return Map.of();
         }
     };
-    private final PortfolioService service = new PortfolioService(repo, quotes);
+    private final UserSettingsRepository settingsRepo = mock(UserSettingsRepository.class);
+    /** 费率设置默认走服务端默认值（未配置过），单测不落库。 */
+    private final FeeSettingsService feeSettings = new FeeSettingsService(settingsRepo);
+    private final PortfolioService service = new PortfolioService(repo, quotes, feeSettings);
 
     private static Stock stock(BigDecimal currentPrice) {
         return new Stock(1L, "600519", "贵州茅台", "A股", "CNY", currentPrice,

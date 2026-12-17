@@ -77,6 +77,11 @@
         };
     }
 
+    /* 金额统一四舍五入到分，与后端 BigDecimal HALF_UP 对齐 */
+    function round2(value) {
+        return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+    }
+
     function todayString() {
         var now = new Date();
         var month = now.getMonth() + 1;
@@ -149,6 +154,7 @@
                     commission: 0,
                     stampTax: 0,
                     otherFee: 0,
+                    autoFee: true,
                     note: ''
                 },
                 tradeRules: {
@@ -157,6 +163,27 @@
                     tradeDate: [{ required: true, message: '请选择成交日期', trigger: 'change' }],
                     price: [{ required: true, message: '请填写成交价', trigger: 'blur' }],
                     quantity: [{ required: true, message: '请填写数量', trigger: 'blur' }]
+                },
+
+                /* 账户级费率设置：费率为百分数，0.025 即万分之 2.5 */
+                settings: {
+                    buyCommissionRate: 0.025,
+                    sellCommissionRate: 0.025,
+                    stampTaxRate: 0.05,
+                    transferFeeRate: 0.001,
+                    minCommission: 5,
+                    autoFee: true
+                },
+                settingsLoaded: false,
+                settingsDialogVisible: false,
+                settingsSaving: false,
+                settingsForm: {
+                    buyCommissionRate: 0.025,
+                    sellCommissionRate: 0.025,
+                    stampTaxRate: 0.05,
+                    transferFeeRate: 0.001,
+                    minCommission: 5,
+                    autoFee: true
                 },
 
                 dividendDialogVisible: false,
@@ -229,6 +256,33 @@
                 });
             },
             /* 当前下钻的股票；股票被删除或数据未加载时为 null */
+            /* 当前交易表单按账户费率试算的费用，仅用于录入时提示，保存时由后端重算 */
+            tradeEstimate: function () {
+                var form = this.tradeForm || {};
+                var price = toNumber(form.price);
+                var quantity = toNumber(form.quantity);
+                if (!price || !quantity) {
+                    return null;
+                }
+                var settings = this.settings || {};
+                var sell = form.side === 'sell';
+                var amount = price * quantity;
+                var rate = sell ? Number(settings.sellCommissionRate || 0) : Number(settings.buyCommissionRate || 0);
+                var commission = round2(amount * rate / 100);
+                var minCommission = Number(settings.minCommission || 0);
+                if (rate > 0 && commission < minCommission) {
+                    commission = round2(minCommission);
+                }
+                var stampTax = sell ? round2(amount * Number(settings.stampTaxRate || 0) / 100) : 0;
+                var otherFee = round2(amount * Number(settings.transferFeeRate || 0) / 100);
+                return {
+                    amount: round2(amount),
+                    commission: commission,
+                    stampTax: stampTax,
+                    otherFee: otherFee,
+                    total: round2(commission + stampTax + otherFee)
+                };
+            },
             activeStock: function () {
                 if (this.activeStockId === null || this.activeStockId === undefined) {
                     return null;
@@ -314,6 +368,7 @@
                 return request('/api/auth/me').then(function (user) {
                     self.currentUser = user;
                     self.authChecked = true;
+                    self.loadSettings();
                     self.load();
                     self.autoRefreshPrices();
                 }).catch(function () {
@@ -351,6 +406,7 @@
                         self.currentUser = user;
                         self.authForm.password = '';
                         self.$message.success(isLogin ? '登录成功' : '注册成功，已自动登录');
+                        self.loadSettings();
                         self.load();
                         self.autoRefreshPrices();
                     }).catch(function (error) {
@@ -383,6 +439,56 @@
                     self.$message.error('加载失败：' + error.message);
                 }).then(function () {
                     self.loading = false;
+                });
+            },
+
+            /* ---------- 费率设置 ---------- */
+            loadSettings: function () {
+                var self = this;
+                return request('/api/settings').then(function (data) {
+                    self.settings = {
+                        buyCommissionRate: toNumber(data.buyCommissionRate),
+                        sellCommissionRate: toNumber(data.sellCommissionRate),
+                        stampTaxRate: toNumber(data.stampTaxRate),
+                        transferFeeRate: toNumber(data.transferFeeRate),
+                        minCommission: toNumber(data.minCommission),
+                        autoFee: !!data.autoFee
+                    };
+                    self.settingsLoaded = true;
+                }).catch(function () {
+                    // 设置读取失败不阻塞主流程，交易弹窗会退回手动填费用
+                });
+            },
+            openSettings: function () {
+                var settings = this.settings || {};
+                this.settingsForm = {
+                    buyCommissionRate: toNumber(settings.buyCommissionRate) || 0,
+                    sellCommissionRate: toNumber(settings.sellCommissionRate) || 0,
+                    stampTaxRate: toNumber(settings.stampTaxRate) || 0,
+                    transferFeeRate: toNumber(settings.transferFeeRate) || 0,
+                    minCommission: toNumber(settings.minCommission) || 0,
+                    autoFee: !!settings.autoFee
+                };
+                this.settingsDialogVisible = true;
+            },
+            saveSettings: function () {
+                var self = this;
+                self.settingsSaving = true;
+                request('/api/settings', { method: 'PUT', body: self.settingsForm }).then(function (data) {
+                    self.settings = {
+                        buyCommissionRate: toNumber(data.buyCommissionRate),
+                        sellCommissionRate: toNumber(data.sellCommissionRate),
+                        stampTaxRate: toNumber(data.stampTaxRate),
+                        transferFeeRate: toNumber(data.transferFeeRate),
+                        minCommission: toNumber(data.minCommission),
+                        autoFee: !!data.autoFee
+                    };
+                    self.settingsDialogVisible = false;
+                    self.$message.success('费率设置已保存');
+                }).catch(function (error) {
+                    self.$message.error('保存失败：' + error.message);
+                }).then(function () {
+                    self.settingsSaving = false;
                 });
             },
 
@@ -743,6 +849,8 @@
                     commission: row ? (toNumber(row.commission) || 0) : 0,
                     stampTax: row ? (toNumber(row.stampTax) || 0) : 0,
                     otherFee: row ? (toNumber(row.otherFee) || 0) : 0,
+                    /* 编辑已有记录时默认手动模式，避免重算覆盖券商实际扣费 */
+                    autoFee: row ? false : !!this.settings.autoFee,
                     note: row ? (row.note || '') : ''
                 };
                 self.tradeDialogVisible = true;
@@ -764,9 +872,10 @@
                         tradeDate: self.tradeForm.tradeDate,
                         price: optionalNumber(self.tradeForm.price),
                         quantity: optionalNumber(self.tradeForm.quantity),
-                        commission: optionalNumber(self.tradeForm.commission),
-                        stampTax: optionalNumber(self.tradeForm.stampTax),
-                        otherFee: optionalNumber(self.tradeForm.otherFee),
+                        /* 自动模式发 null，交给后端按当前费率计算，避免前后端口径漂移 */
+                        commission: self.tradeForm.autoFee ? null : optionalNumber(self.tradeForm.commission),
+                        stampTax: self.tradeForm.autoFee ? null : optionalNumber(self.tradeForm.stampTax),
+                        otherFee: self.tradeForm.autoFee ? null : optionalNumber(self.tradeForm.otherFee),
                         note: emptyToNull(self.tradeForm.note)
                     };
                     self.saving = true;

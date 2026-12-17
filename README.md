@@ -29,6 +29,7 @@ AIGC:
 - **持仓标签**：给股票打自定义标签（如 白酒 / 新能源 / 长期持有），持仓页按标签筛选，点表格里的标签即可切换（见下文「持仓标签」）。
 - **持仓下钻**：页面以持仓为主视图，点股票名称（或「明细」）进入该股明细，交易记录与分红记录都在这一层查看，不再与持仓平级做 Tab（见下文「持仓 → 明细下钻」）。
 - **交易流水**：买入 / 卖出，记录成交价、数量、佣金、印花税、其他费用。
+- **费率设置**：每个账户可单独配置买入 / 卖出佣金费率、印花税率、过户费率与最低佣金，记交易时按费率自动算费（见下文「费率设置与自动算费」）。
 - **分红记录**：每股分红、股数、扣税，自动算税后金额。
 - **全部流水**：需要跨股票查看时，持仓页「全部流水」可打开全账户交易 / 分红总账，点股票名还能回到该股明细。
 - **成本核算**：移动加权平均成本，卖出时同步结转已实现盈亏。
@@ -111,6 +112,8 @@ java -jar target/stock-ledger.jar
 
 带账户的上一版本库（有 `user_id`、无 `tags`）升级时同样免手工操作：`SchemaMigration` 检测到缺少 `tags` 列会自动 `ALTER TABLE stocks ADD COLUMN tags`，原有股票全部保留，标签为空。
 
+本次新增的 `user_settings` 表由 `schema.sql` 的 `CREATE TABLE IF NOT EXISTS` 建出，老库启动时自动补齐，无需手工迁移；未配置过费率的账户一律按默认值（佣金万 2.5、印花税 0.05%、过户费万 0.1、最低佣金 5 元）计算。
+
 ## 配置项
 
 全部通过环境变量注入，无需改代码：
@@ -184,6 +187,28 @@ java -jar target/stock-ledger.jar
 - **前端实现**：视图状态只有 `view`（`holdings` / `stock` / `ledger`）、`activeStockId`、`detailTab`、`ledgerTab` 四个字段，`activeStockTrades` / `activeStockDividends` 由 `/api/portfolio` 已返回的全量流水按 `stockId` 过滤并按日期倒序得到，**不需要新增后端接口**。
 - **边界**：下钻后刷新数据，若该股已被删除或换账户登录，会自动退回持仓列表；标签筛选、现价刷新、账户隔离的行为与改造前一致。
 
+## 费率设置与自动算费
+
+页面右上角「费率设置」按账户保存一套费用参数，费率单位统一是**百分比**：`0.025` 表示 `0.025%`，也就是万分之 2.5。
+
+| 参数 | 默认值 | 作用范围 |
+| --- | --- | --- |
+| 买入佣金费率 | `0.025`（万 2.5） | 买入成交额 |
+| 卖出佣金费率 | `0.025`（万 2.5） | 卖出成交额 |
+| 印花税率 | `0.05`（0.05%） | 仅卖出 |
+| 过户费率 | `0.001`（万 0.1） | 买卖双向，写入「其他费用」 |
+| 最低佣金 | `5` 元 | 佣金按费率算出来不足该值时补足；佣金费率为 0 时不生效 |
+| 自动计算费用 | 开 | 关闭后记交易一律手动填费用 |
+
+规则与实现细节：
+
+- **保存时以服务端为准**：交易弹窗勾选「按费率自动计算」时，前端只展示试算结果、提交时把费用字段置空，由后端用当前费率重算后落库，避免前后端算法漂移；取消勾选则按手工填写值原样保存。
+- **手工值优先**：请求里带了任一费用字段且三个都齐全时，后端不做任何覆盖，适用于按券商实际扣费记账。
+- **编辑旧记录**：编辑已有交易时默认切到手动模式并回显原费用，避免重算覆盖历史实际扣费；需要重算就手动打开开关。
+- **最低佣金只在有佣金费率时生效**：费率填 0 表示该渠道零佣金，不会被强收 5 元。
+- **只影响新录入**：修改费率不会回算历史交易，历史成本与已实现盈亏保持原样。
+- **金额精度**：单笔费用四舍五入到分，与后端 `BigDecimal` 的 `HALF_UP` 口径一致。
+
 ## 计算口径
 
 单只股票：
@@ -204,6 +229,7 @@ java -jar target/stock-ledger.jar
 - **未填现价**：市值按持仓成本计，浮动盈亏为 0，界面上会打「未填现价」标记。
 - **卖出超过持仓**：接口拒绝，需先补录更早的买入记录。
 - **币种**：不同币种分别汇总，不做汇率折算。
+- **交易费用**：`费用 = 佣金 + 印花税 + 其他费用`，买入计入成本、卖出冲减卖出所得；自动算费时佣金、印花税、过户费按上文费率试算。
 - 所有金额保留 2 位小数，平均成本保留 4 位小数，收益率保留 6 位小数（前端展示 2 位百分比）。
 
 ## API
@@ -224,6 +250,8 @@ java -jar target/stock-ledger.jar
 | PUT | `/api/stocks/{id}` | 编辑股票 |
 | PATCH | `/api/stocks/{id}/price` | 只更新现价 / 价格日期 |
 | DELETE | `/api/stocks/{id}` | 删除股票（级联删除其交易与分红） |
+| GET | `/api/settings` | 读取当前账户费率设置，未配置返回默认值 |
+| PUT | `/api/settings` | 保存费率设置（费率百分比，单笔上限 5%；最低佣金上限 1000 元） |
 | POST | `/api/trades` | 新增交易 |
 | PUT | `/api/trades/{id}` | 编辑交易 |
 | DELETE | `/api/trades/{id}` | 删除交易 |
@@ -242,6 +270,16 @@ curl -X POST http://127.0.0.1:8080/api/stocks \
   -H 'Content-Type: application/json' \
   -d '{"code":"600519","name":"贵州茅台","market":"A股","currency":"CNY","currentPrice":1520.5,"tags":["白酒","核心"]}'
 
+curl -X PUT http://127.0.0.1:8080/api/settings \
+  -H 'Content-Type: application/json' \
+  -d '{"buyCommissionRate":0.025,"sellCommissionRate":0.025,"stampTaxRate":0.05,"transferFeeRate":0.001,"minCommission":5,"autoFee":true}'
+
+# 不传费用字段时按账户费率自动计算
+curl -X POST http://127.0.0.1:8080/api/trades \
+  -H 'Content-Type: application/json' \
+  -d '{"stockId":1,"side":"buy","tradeDate":"2026-01-06","price":1480,"quantity":100}'
+
+# 传了费用字段则按填写值记账
 curl -X POST http://127.0.0.1:8080/api/trades \
   -H 'Content-Type: application/json' \
   -d '{"stockId":1,"side":"buy","tradeDate":"2026-01-06","price":1480,"quantity":100,"commission":5,"stampTax":0}'
@@ -277,11 +315,11 @@ stock-ledger/
 │   ├── StockLedgerApplication.java
 │   ├── common/          # 统一异常与错误响应
 │   ├── db/              # 旧库自动迁移
-│   ├── domain/          # Stock / Trade / Dividend / User
+│   ├── domain/          # Stock / Trade / Dividend / User / UserSettings
 │   ├── dto/             # 请求体、指标、汇总、导入结构
 │   ├── repo/            # JdbcTemplate + SQLite（全部带 user_id）
 │   ├── security/        # 密码哈希
-│   ├── service/         # 认证、成本与收益计算、业务校验、股票联想
+│   ├── service/         # 认证、成本与收益计算、费率试算、业务校验、股票联想
 │   └── web/             # REST 接口 + 登录拦截器
 ├── src/main/resources/
 │   ├── application.yml
@@ -299,13 +337,13 @@ stock-ledger/
 
 ## Roadmap
 
-- [ ] 交易手续费模板（按券商费率自动算佣金 / 印花税）
 - [ ] 定投计划与提醒
 - [ ] 历史净值曲线与年度收益对比
 - [x] 多用户与登录鉴权（账户 + 数据隔离）
 - [x] 添加股票时代码 / 名称自动补全
 - [x] 持仓标签与标签筛选
 - [x] 持仓下钻到单股交易 / 分红明细
+- [x] 按账户配置费率并自动算佣金 / 印花税 / 过户费（含最低佣金）
 
 ## License
 

@@ -4,6 +4,7 @@ import com.lonelyzd.stockledger.common.ApiException;
 import com.lonelyzd.stockledger.domain.Dividend;
 import com.lonelyzd.stockledger.domain.Stock;
 import com.lonelyzd.stockledger.domain.Trade;
+import com.lonelyzd.stockledger.domain.UserSettings;
 import com.lonelyzd.stockledger.dto.DividendRequest;
 import com.lonelyzd.stockledger.dto.ImportPayload;
 import com.lonelyzd.stockledger.dto.ImportResult;
@@ -46,10 +47,12 @@ public class PortfolioService {
 
     private final PortfolioRepository repo;
     private final QuoteService quoteService;
+    private final FeeSettingsService feeSettings;
 
-    public PortfolioService(PortfolioRepository repo, QuoteService quoteService) {
+    public PortfolioService(PortfolioRepository repo, QuoteService quoteService, FeeSettingsService feeSettings) {
         this.repo = repo;
         this.quoteService = quoteService;
+        this.feeSettings = feeSettings;
     }
 
     // ==================== 查询与计算 ====================
@@ -351,8 +354,9 @@ public class PortfolioService {
         String side = normalizeSide(req.side());
         checkDate(req.tradeDate(), "成交日期", true);
 
+        FeeSettingsService.FeeQuote fee = resolveFee(userId, req, side);
         long id = repo.insertTrade(req.stockId(), req.tradeDate().trim(), side, req.price(),
-                req.quantity(), nz(req.commission()), nz(req.stampTax()), nz(req.otherFee()),
+                req.quantity(), fee.commission(), fee.stampTax(), fee.transferFee(),
                 blankToNull(req.note()), now());
         validatePosition(userId, req.stockId());
         return id;
@@ -366,8 +370,9 @@ public class PortfolioService {
         String side = normalizeSide(req.side());
         checkDate(req.tradeDate(), "成交日期", true);
 
+        FeeSettingsService.FeeQuote fee = resolveFee(userId, req, side);
         int updated = repo.updateTrade(userId, id, req.stockId(), req.tradeDate().trim(), side, req.price(),
-                req.quantity(), nz(req.commission()), nz(req.stampTax()), nz(req.otherFee()),
+                req.quantity(), fee.commission(), fee.stampTax(), fee.transferFee(),
                 blankToNull(req.note()));
         if (updated == 0) {
             throw new ApiException(404, "交易记录不存在");
@@ -382,6 +387,27 @@ public class PortfolioService {
     public void deleteTrade(long userId, long id) {
         repo.findTrade(userId, id).orElseThrow(() -> new ApiException(404, "交易记录不存在"));
         repo.deleteTrade(userId, id);
+    }
+
+    /**
+     * 费用解析：任一费用未填写且账户开启了自动算费时，按用户费率试算后补齐；
+     * 已填写的费用（手动录入或编辑回显）一律以填写值为准，便于个别券商的实际扣费为准。
+     */
+    private FeeSettingsService.FeeQuote resolveFee(long userId, TradeRequest req, String side) {
+        boolean missing = req.commission() == null || req.stampTax() == null || req.otherFee() == null;
+        if (!missing) {
+            return new FeeSettingsService.FeeQuote(nz(req.commission()), nz(req.stampTax()), nz(req.otherFee()));
+        }
+        UserSettings settings = feeSettings.effective(userId);
+        if (!settings.autoFee()) {
+            return new FeeSettingsService.FeeQuote(nz(req.commission()), nz(req.stampTax()), nz(req.otherFee()));
+        }
+        BigDecimal amount = req.price().multiply(BigDecimal.valueOf(req.quantity()));
+        FeeSettingsService.FeeQuote quote = feeSettings.quote(settings, side, amount);
+        return new FeeSettingsService.FeeQuote(
+                req.commission() != null ? nz(req.commission()) : quote.commission(),
+                req.stampTax() != null ? nz(req.stampTax()) : quote.stampTax(),
+                req.otherFee() != null ? nz(req.otherFee()) : quote.transferFee());
     }
 
     // ==================== 分红 ====================

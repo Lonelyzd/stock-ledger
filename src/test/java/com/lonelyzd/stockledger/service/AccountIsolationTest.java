@@ -9,6 +9,7 @@ import com.lonelyzd.stockledger.dto.StockRequest;
 import com.lonelyzd.stockledger.dto.TradeRequest;
 import com.lonelyzd.stockledger.repo.PortfolioRepository;
 import com.lonelyzd.stockledger.repo.UserRepository;
+import com.lonelyzd.stockledger.repo.UserSettingsRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -51,7 +52,8 @@ class AccountIsolationTest {
         JdbcTemplate jdbc = new JdbcTemplate(new SingleConnectionDataSource(conn, true));
         UserRepository users = new UserRepository(jdbc);
         this.auth = new AuthService(users);
-        this.portfolio = new PortfolioService(new PortfolioRepository(jdbc), offlineQuotes());
+        this.portfolio = new PortfolioService(new PortfolioRepository(jdbc), offlineQuotes(),
+                new FeeSettingsService(new UserSettingsRepository(jdbc)));
     }
 
     /** 集成测试不联外网：行情一律取不到，验证降级后仍能正常记账。 */
