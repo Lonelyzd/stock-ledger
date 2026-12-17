@@ -5,12 +5,15 @@ import com.lonelyzd.stockledger.domain.Stock;
 import com.lonelyzd.stockledger.domain.Trade;
 import com.lonelyzd.stockledger.dto.PortfolioResponse;
 import com.lonelyzd.stockledger.dto.StockMetrics;
+import com.lonelyzd.stockledger.dto.Quote;
 import com.lonelyzd.stockledger.repo.PortfolioRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -27,7 +30,19 @@ class PortfolioServiceTest {
     private static final long USER = 7L;
 
     private final PortfolioRepository repo = mock(PortfolioRepository.class);
-    private final PortfolioService service = new PortfolioService(repo);
+    /** 行情服务在单测里固定返回空，避免用例依赖外网。 */
+    private final QuoteService quotes = new QuoteService(new com.fasterxml.jackson.databind.ObjectMapper()) {
+        @Override
+        public Optional<Quote> quote(String code, String market) {
+            return Optional.empty();
+        }
+
+        @Override
+        public Map<Long, Quote> fetch(List<Stock> stocks) {
+            return Map.of();
+        }
+    };
+    private final PortfolioService service = new PortfolioService(repo, quotes);
 
     private static Stock stock(BigDecimal currentPrice) {
         return new Stock(1L, "600519", "贵州茅台", "A股", "CNY", currentPrice,

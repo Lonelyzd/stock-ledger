@@ -103,6 +103,9 @@
                 stockDialogVisible: false,
                 stockEditingId: null,
                 lookupSeq: 0,
+                quoteLoading: false,
+                quoteTip: '保存时不填现价，会自动获取最新行情',
+                priceRefreshing: false,
                 stockForm: {
                     code: '',
                     name: '',
@@ -177,6 +180,7 @@
                     self.currentUser = user;
                     self.authChecked = true;
                     self.load();
+                    self.autoRefreshPrices();
                 }).catch(function () {
                     self.currentUser = null;
                     self.authChecked = true;
@@ -211,6 +215,7 @@
                         self.authForm.password = '';
                         self.$message.success(isLogin ? '登录成功' : '注册成功，已自动登录');
                         self.load();
+                        self.autoRefreshPrices();
                     }).catch(function (error) {
                         self.$message.error(error.message);
                     }).then(function () {
@@ -329,6 +334,91 @@
             },
 
             /* ---------- 现价 ---------- */
+            /* 一键刷新全部持仓现价；silent=true 时用于进入页面后的自动刷新 */
+            refreshPrices: function (silent) {
+                var self = this;
+                if (self.priceRefreshing) {
+                    return null;
+                }
+                self.priceRefreshing = true;
+                return request('/api/stocks/refresh-prices', { method: 'POST' })
+                    .then(function (data) {
+                        var updated = (data && data.updated) || 0;
+                        var failed = (data && data.failed) || 0;
+                        if (!silent) {
+                            if (failed > 0) {
+                                self.$message.warning('已更新 ' + updated + ' 只现价，' +
+                                    failed + ' 只未取到行情：' + (data.failedCodes || []).join('、'));
+                            } else if (updated > 0) {
+                                self.$message.success('已更新 ' + updated + ' 只现价');
+                            } else {
+                                self.$message.info('没有需要刷新的持仓');
+                            }
+                        }
+                        self.load();
+                    })
+                    .catch(function (error) {
+                        if (!silent) {
+                            self.$message.error('刷新现价失败：' + error.message);
+                        }
+                    })
+                    .then(function () {
+                        self.priceRefreshing = false;
+                    });
+            },
+            /* 进入页面后自动刷新一次，同一会话 3 分钟内不重复请求 */
+            autoRefreshPrices: function () {
+                var key = 'stock-ledger:auto-refresh';
+                var last = 0;
+                try {
+                    last = Number(sessionStorage.getItem(key) || 0);
+                } catch (e) {
+                    last = 0;
+                }
+                if (Date.now() - last < 3 * 60 * 1000) {
+                    return;
+                }
+                try {
+                    sessionStorage.setItem(key, String(Date.now()));
+                } catch (e) {
+                    // 隐私模式下忽略
+                }
+                this.refreshPrices(true);
+            },
+            /* 添加股票对话框里手动获取一次行情 */
+            fetchStockQuote: function () {
+                var self = this;
+                var code = (self.stockForm.code || '').trim();
+                if (!code) {
+                    self.$message.warning('请先填写股票代码');
+                    return;
+                }
+                self.quoteLoading = true;
+                self.quoteTip = '正在获取行情…';
+                request('/api/stocks/quote?code=' + encodeURIComponent(code) +
+                        '&market=' + encodeURIComponent(self.stockForm.market || 'A股'))
+                    .then(function (data) {
+                        if (data && data.available && data.price !== null && data.price !== undefined) {
+                            self.stockForm.currentPrice = Number(data.price);
+                            if (!self.stockForm.priceDate) {
+                                self.stockForm.priceDate = todayString();
+                            }
+                            var tip = '已获取最新价' + data.price;
+                            if (data.changePercent !== null && data.changePercent !== undefined) {
+                                tip += '（当日 ' + data.changePercent + '%）';
+                            }
+                            self.quoteTip = tip;
+                        } else {
+                            self.quoteTip = '未取到行情，请手动填写';
+                        }
+                    })
+                    .catch(function (error) {
+                        self.quoteTip = '行情获取失败：' + error.message;
+                    })
+                    .then(function () {
+                        self.quoteLoading = false;
+                    });
+            },
             savePrice: function (row) {
                 var self = this;
                 var price = optionalNumber(row.currentPrice);
@@ -353,6 +443,8 @@
             openStockDialog: function (row) {
                 var self = this;
                 self.stockEditingId = row ? row.id : null;
+                self.quoteTip = '保存时不填现价，会自动获取最新行情';
+                self.quoteLoading = false;
                 self.stockForm = {
                     code: row ? row.code : '',
                     name: row ? row.name : '',
@@ -368,6 +460,10 @@
                         self.$refs.stockForm.clearValidate();
                     }
                 });
+                // 新增时带着已有代码打开（如从持仓复制），也先取一次行情
+                if (!row && self.stockForm.code) {
+                    self.fetchStockQuote();
+                }
             },
             /* 代码 / 名称联想：外部行情源不可用时静默返回空列表，退化为手工填写 */
             lookupStocks: function (queryString, cb) {
@@ -415,6 +511,10 @@
                         self.$refs.stockForm.clearValidate();
                     }
                 });
+                // 选中候选后自动带出现价，避免新增时还要手工抄一次
+                if (item.code) {
+                    self.fetchStockQuote();
+                }
             },
             submitStock: function () {
                 var self = this;

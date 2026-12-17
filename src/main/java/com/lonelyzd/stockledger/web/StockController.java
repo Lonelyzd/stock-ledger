@@ -1,9 +1,12 @@
 package com.lonelyzd.stockledger.web;
 
 import com.lonelyzd.stockledger.dto.PriceRequest;
+import com.lonelyzd.stockledger.dto.Quote;
+import com.lonelyzd.stockledger.dto.RefreshResult;
 import com.lonelyzd.stockledger.dto.StockRequest;
 import com.lonelyzd.stockledger.dto.StockSuggestion;
 import com.lonelyzd.stockledger.service.PortfolioService;
+import com.lonelyzd.stockledger.service.QuoteService;
 import com.lonelyzd.stockledger.service.StockLookupService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -20,8 +23,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/stocks")
@@ -29,10 +34,12 @@ public class StockController {
 
     private final PortfolioService service;
     private final StockLookupService lookupService;
+    private final QuoteService quoteService;
 
-    public StockController(PortfolioService service, StockLookupService lookupService) {
+    public StockController(PortfolioService service, StockLookupService lookupService, QuoteService quoteService) {
         this.service = service;
         this.lookupService = lookupService;
+        this.quoteService = quoteService;
     }
 
     /**
@@ -51,6 +58,37 @@ public class StockController {
                                                       @Valid @RequestBody StockRequest request) {
         long id = service.createStock(userId, request);
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("id", id));
+    }
+
+    /**
+     * 单个品种的实时行情预览，用于添加股票时自动填价。取不到行情时 available=false。
+     */
+    @GetMapping("/quote")
+    public Map<String, Object> quote(@RequestAttribute("userId") long userId,
+                                     @RequestParam("code") String code,
+                                     @RequestParam(value = "market", defaultValue = "A股") String market) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        Optional<Quote> quote = quoteService.quote(code, market);
+        if (quote.isEmpty()) {
+            body.put("available", false);
+            return body;
+        }
+        Quote value = quote.get();
+        body.put("available", true);
+        body.put("code", value.code());
+        body.put("name", value.name());
+        body.put("price", value.price());
+        body.put("prevClose", value.prevClose());
+        body.put("changePercent", value.changePercent());
+        return body;
+    }
+
+    /**
+     * 一键刷新当前用户全部持仓现价，取不到行情的持仓保留原价。
+     */
+    @PostMapping("/refresh-prices")
+    public RefreshResult refreshPrices(@RequestAttribute("userId") long userId) {
+        return service.refreshPrices(userId);
     }
 
     @PutMapping("/{id}")

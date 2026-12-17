@@ -132,7 +132,8 @@
                     <div class="toolbar">
                         <el-button type="primary" size="small" icon="el-icon-plus" @click="openStockDialog()">添加股票</el-button>
                         <el-button size="small" icon="el-icon-plus" @click="openTradeDialog()">记一笔交易</el-button>
-                        <span class="muted toolbar-tip">现价可直接在表格中修改；未填现价时，市值按持仓成本计算。</span>
+                        <el-button size="small" icon="el-icon-refresh" :loading="priceRefreshing" @click="refreshPrices()">刷新现价</el-button>
+                        <span class="muted toolbar-tip">现价自动从行情接口获取，也可在表格中手动覆盖；未填现价时，市值按持仓成本计算。</span>
                     </div>
                     <el-table :data="stocks" v-loading="loading" size="small" border stripe
                               empty-text="暂无股票，点击「添加股票」开始" class="data-table">
@@ -150,7 +151,7 @@
                             <template slot-scope="scope">
                                 <el-input v-model="scope.row.currentPrice" size="mini" class="price-input"
                                           :disabled="!scope.row.hasOpenPosition"
-                                          @change="savePrice(scope.row)" placeholder="未填"></el-input>
+                                          @change="savePrice(scope.row)" placeholder="自动获取"></el-input>
                             </template>
                         </el-table-column>
                         <el-table-column label="持仓" width="100" align="right">
@@ -353,8 +354,12 @@
                 </el-select>
             </el-form-item>
             <el-form-item label="当前价">
-                <el-input-number v-model="stockForm.currentPrice" :min="0" :precision="4"
-                                 :controls="false" placeholder="可不填" style="width: 100%"></el-input-number>
+                <div class="quote-row">
+                    <el-input-number v-model="stockForm.currentPrice" :min="0" :precision="4"
+                                     :controls="false" placeholder="自动获取" class="quote-input"></el-input-number>
+                    <el-button size="small" :loading="quoteLoading" @click="fetchStockQuote">获取行情</el-button>
+                </div>
+                <div class="muted quote-tip">{{ quoteTip }}</div>
             </el-form-item>
             <el-form-item label="价格日期">
                 <el-date-picker v-model="stockForm.priceDate" type="date" value-format="yyyy-MM-dd"

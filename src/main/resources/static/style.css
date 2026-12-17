@@ -204,6 +204,23 @@ body {
     font-size: 12px;
 }
 
+.quote-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.quote-input {
+    flex: 1 1 auto;
+    width: 100%;
+}
+
+.quote-tip {
+    font-size: 12px;
+    line-height: 1.6;
+    margin-top: 2px;
+}
+
 .data-table {
     width: 100%;
 }

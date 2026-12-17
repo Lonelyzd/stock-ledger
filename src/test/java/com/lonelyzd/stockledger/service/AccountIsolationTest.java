@@ -1,7 +1,9 @@
 package com.lonelyzd.stockledger.service;
 
 import com.lonelyzd.stockledger.common.ApiException;
+import com.lonelyzd.stockledger.domain.Stock;
 import com.lonelyzd.stockledger.domain.User;
+import com.lonelyzd.stockledger.dto.Quote;
 import com.lonelyzd.stockledger.dto.PortfolioResponse;
 import com.lonelyzd.stockledger.dto.StockRequest;
 import com.lonelyzd.stockledger.dto.TradeRequest;
@@ -19,6 +21,9 @@ import org.sqlite.SQLiteDataSource;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.Statement;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -46,7 +51,22 @@ class AccountIsolationTest {
         JdbcTemplate jdbc = new JdbcTemplate(new SingleConnectionDataSource(conn, true));
         UserRepository users = new UserRepository(jdbc);
         this.auth = new AuthService(users);
-        this.portfolio = new PortfolioService(new PortfolioRepository(jdbc));
+        this.portfolio = new PortfolioService(new PortfolioRepository(jdbc), offlineQuotes());
+    }
+
+    /** 集成测试不联外网：行情一律取不到，验证降级后仍能正常记账。 */
+    private static QuoteService offlineQuotes() {
+        return new QuoteService(new com.fasterxml.jackson.databind.ObjectMapper()) {
+            @Override
+            public Optional<Quote> quote(String code, String market) {
+                return Optional.empty();
+            }
+
+            @Override
+            public Map<Long, Quote> fetch(List<Stock> stocks) {
+                return Map.of();
+            }
+        };
     }
 
     private static StockRequest stock(String code) {

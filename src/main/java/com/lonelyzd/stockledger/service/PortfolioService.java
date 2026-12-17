@@ -9,6 +9,8 @@ import com.lonelyzd.stockledger.dto.ImportPayload;
 import com.lonelyzd.stockledger.dto.ImportResult;
 import com.lonelyzd.stockledger.dto.PortfolioResponse;
 import com.lonelyzd.stockledger.dto.PriceRequest;
+import com.lonelyzd.stockledger.dto.Quote;
+import com.lonelyzd.stockledger.dto.RefreshResult;
 import com.lonelyzd.stockledger.dto.StockMetrics;
 import com.lonelyzd.stockledger.dto.StockRequest;
 import com.lonelyzd.stockledger.dto.Summary;
@@ -40,9 +42,11 @@ public class PortfolioService {
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final PortfolioRepository repo;
+    private final QuoteService quoteService;
 
-    public PortfolioService(PortfolioRepository repo) {
+    public PortfolioService(PortfolioRepository repo, QuoteService quoteService) {
         this.repo = repo;
+        this.quoteService = quoteService;
     }
 
     // ==================== 查询与计算 ====================
@@ -136,7 +140,7 @@ public class PortfolioService {
                 stock.name(),
                 stock.market(),
                 stock.currency(),
-                money(stock.currentPrice()),
+                normalizePrice(stock.currentPrice()),
                 stock.priceDate(),
                 qty.longValue(),
                 qty.signum() > 0 ? cost.divide(qty, 4, RoundingMode.HALF_UP) : null,
@@ -228,6 +232,14 @@ public class PortfolioService {
 
         BigDecimal price = req.currentPrice();
         String priceDate = blankToNull(req.priceDate());
+        if (price == null) {
+            // 未填现价时自动取一次行情，取不到就留空，等用户在列表里刷新
+            Optional<Quote> quote = quoteService.quote(code, market);
+            if (quote.isPresent()) {
+                price = normalizePrice(quote.get().price());
+                priceDate = today();
+            }
+        }
         if (price != null && priceDate == null) {
             priceDate = today();
         }
@@ -283,6 +295,42 @@ public class PortfolioService {
         }
         checkDate(priceDate, "价格日期", false);
         repo.updateStockPrice(userId, id, req.price(), priceDate);
+    }
+
+    /**
+     * 批量刷新当前用户全部持仓的现价。取不到行情的持仓保留原价，只统计不报错。
+     */
+    @Transactional
+    public RefreshResult refreshPrices(long userId) {
+        List<Stock> stocks = repo.findAllStocks(userId);
+        if (stocks.isEmpty()) {
+            return new RefreshResult(0, 0, 0, List.of(), today());
+        }
+        Map<Long, Quote> quotes = quoteService.fetch(stocks);
+        String day = today();
+        int updated = 0;
+        List<String> failed = new ArrayList<>();
+        for (Stock stock : stocks) {
+            Quote quote = quotes.get(stock.id());
+            if (quote == null || quote.price() == null || quote.price().signum() <= 0) {
+                failed.add(stock.code());
+                continue;
+            }
+            BigDecimal price = normalizePrice(quote.price());
+            boolean unchanged = stock.currentPrice() != null
+                    && stock.currentPrice().compareTo(price) == 0
+                    && day.equals(stock.priceDate());
+            if (!unchanged) {
+                repo.updateStockPrice(userId, stock.id(), price, day);
+            }
+            updated++;
+        }
+        return new RefreshResult(stocks.size(), updated, failed.size(), List.copyOf(failed), day);
+    }
+
+    /** 行情价格统一保留 4 位小数并去掉多余的零，避免 1E+3 之类的科学计数写法入库。 */
+    private static BigDecimal normalizePrice(BigDecimal price) {
+        return new BigDecimal(price.setScale(4, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString());
     }
 
     @Transactional
