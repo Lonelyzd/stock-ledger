@@ -1,3 +1,14 @@
+---
+AIGC:
+    Label: "1"
+    ContentProducer: 001191440300708461136T1XGW3
+    ProduceID: f0e358d1719b1d5ef499f9b2d6c9d1dd_01af86fffa0011f1b0e9525400dc9a98
+    ReservedCode1: PsXeIE4y7dWsj3v5w3JJjYXnwvHaRYEwg4FW6rR16myBCMie16FOR1/YRCSjOUsSULid4Iwew4rM6thEMRkabVSPwiJQaHUy9bRxeKbqZ1K9wXl674pL2bnWlewyyycCyT3N4XG7wWeTTv3dm2r1kM3f7LS30FMCD/3GjeAmb5KnYyG2PZ6TxkPyfxE=
+    ContentPropagator: 001191440300708461136T1XGW3
+    PropagateID: f0e358d1719b1d5ef499f9b2d6c9d1dd_01af86fffa0011f1b0e9525400dc9a98
+    ReservedCode2: PsXeIE4y7dWsj3v5w3JJjYXnwvHaRYEwg4FW6rR16myBCMie16FOR1/YRCSjOUsSULid4Iwew4rM6thEMRkabVSPwiJQaHUy9bRxeKbqZ1K9wXl674pL2bnWlewyyycCyT3N4XG7wWeTTv3dm2r1kM3f7LS30FMCD/3GjeAmb5KnYyG2PZ6TxkPyfxE=
+---
+
 # Stock Ledger
 
 > 自托管的股票持仓账本：记录买入、卖出、分红，自动算成本与收益。一个 jar + 一个 SQLite 文件，跑在自己的 NAS 或服务器上。
@@ -13,6 +24,7 @@
 
 - **多账户**：注册 / 登录，每个账户只能看到自己的股票、交易与分红，数据按 `user_id` 隔离。
 - **持仓管理**：记录股票代码、名称、市场、币种、当前价，现价支持表格内直接改。
+- **代码联想**：添加股票时输入代码 / 名称 / 拼音首字母，自动带出对应代码、名称、市场与币种（见下文「代码 / 名称自动补全」）。
 - **交易流水**：买入 / 卖出，记录成交价、数量、佣金、印花税、其他费用。
 - **分红记录**：每股分红、股数、扣税，自动算税后金额。
 - **成本核算**：移动加权平均成本，卖出时同步结转已实现盈亏。
@@ -104,6 +116,24 @@ java -jar target/stock-ledger.jar
 | `JAVA_OPTS` | `-Xms128m -Xmx256m` | JVM 参数（Dockerfile 内默认） |
 | `TZ` | `Asia/Shanghai` | 容器时区 |
 
+## 代码 / 名称自动补全
+
+添加或编辑股票时，「代码」与「名称」两个输入框都是联想输入，输入以下任意一种即可触发：
+
+- 股票代码：`600519`、`00700`、`AAPL`
+- 股票名称：`贵州茅台`、`腾讯控股`、`苹果`
+- 拼音首字母：`gzmt`、`ndsd`
+
+选中候选项后，代码、名称、市场、币种四个字段会自动填好，现价与价格日期仍需手工填。市场按 `A股 / 港股 / 美股 / 基金 / 可转债` 归一化，币种对应 `CNY / HKD / USD`。
+
+实现方式：
+
+- 前端用 Element UI 的 `el-autocomplete`，250ms 防抖，选中回调 `applyStockSuggestion` 回填表单。
+- 后端 `GET /api/stocks/search` 转发到东方财富公开联想接口，`StockLookupService` 负责解析、归一化市场币种、丢弃指数与期货等无关品种。
+- 连接超时 2s、整体超时 3s，结果按关键词缓存 10 分钟（最多 400 条），空结果同样缓存，避免上游异常时反复打网络。
+- **容错**：接口不可用、超时、被限流时一律返回 `{"items":[]}`，联想下拉为空但**不影响手工填写与保存**，账本核心功能不依赖任何外部服务。
+- 联想数据只用于前端填表，不写入数据库，也不影响账户隔离。
+
 ## 计算口径
 
 单只股票：
@@ -137,6 +167,7 @@ java -jar target/stock-ledger.jar
 | POST | `/api/auth/logout` | 退出登录 |
 | GET | `/api/auth/me` | 当前用户，未登录 401 |
 | GET | `/api/portfolio` | 持仓指标 + 分币种汇总 + 全部交易 + 全部分红 |
+| GET | `/api/stocks/search?q=关键词&limit=10` | 代码 / 名称联想，供添加股票时自动补全（需登录） |
 | POST | `/api/stocks` | 新增股票 |
 | PUT | `/api/stocks/{id}` | 编辑股票 |
 | PATCH | `/api/stocks/{id}/price` | 只更新现价 / 价格日期 |
@@ -198,7 +229,7 @@ stock-ledger/
 │   ├── dto/             # 请求体、指标、汇总、导入结构
 │   ├── repo/            # JdbcTemplate + SQLite（全部带 user_id）
 │   ├── security/        # 密码哈希
-│   ├── service/         # 认证、成本与收益计算、业务校验
+│   ├── service/         # 认证、成本与收益计算、业务校验、股票联想
 │   └── web/             # REST 接口 + 登录拦截器
 ├── src/main/resources/
 │   ├── application.yml
@@ -220,7 +251,9 @@ stock-ledger/
 - [ ] 定投计划与提醒
 - [ ] 历史净值曲线与年度收益对比
 - [x] 多用户与登录鉴权（账户 + 数据隔离）
+- [x] 添加股票时代码 / 名称自动补全
 
 ## License
 
 [MIT](LICENSE) © 2026 Lonelyzd
+*（内容由AI生成，仅供参考）*

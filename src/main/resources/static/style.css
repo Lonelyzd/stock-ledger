@@ -396,3 +396,36 @@ body {
 .auth-loading i {
     font-size: 20px;
 }
+
+
+/* 股票代码 / 名称联想下拉 */
+.stock-sug {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    line-height: 26px;
+}
+
+.stock-sug-code {
+    flex: 0 0 74px;
+    color: #409eff;
+    font-variant-numeric: tabular-nums;
+}
+
+.stock-sug-name {
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.stock-sug-market {
+    flex: 0 0 auto;
+    color: #909399;
+    font-size: 12px;
+}
+
+.stock-sug-popper .el-autocomplete-suggestion__list li {
+    line-height: normal;
+    padding: 6px 12px;
+}

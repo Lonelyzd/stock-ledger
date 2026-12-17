@@ -102,6 +102,7 @@
 
                 stockDialogVisible: false,
                 stockEditingId: null,
+                lookupSeq: 0,
                 stockForm: {
                     code: '',
                     name: '',
@@ -362,6 +363,53 @@
                     note: row ? (row.note || '') : ''
                 };
                 self.stockDialogVisible = true;
+                self.$nextTick(function () {
+                    if (self.$refs.stockForm) {
+                        self.$refs.stockForm.clearValidate();
+                    }
+                });
+            },
+            /* 代码 / 名称联想：外部行情源不可用时静默返回空列表，退化为手工填写 */
+            lookupStocks: function (queryString, cb) {
+                var self = this;
+                var keyword = (queryString || '').trim();
+                if (!keyword) {
+                    cb([]);
+                    return;
+                }
+                self.lookupSeq += 1;
+                var seq = self.lookupSeq;
+                request('/api/stocks/search?q=' + encodeURIComponent(keyword) + '&limit=10')
+                    .then(function (data) {
+                        if (seq !== self.lookupSeq) {
+                            return;
+                        }
+                        cb((data && data.items) || []);
+                    })
+                    .catch(function () {
+                        if (seq !== self.lookupSeq) {
+                            return;
+                        }
+                        cb([]);
+                    });
+            },
+            applyStockSuggestion: function (item) {
+                var self = this;
+                if (!item) {
+                    return;
+                }
+                if (item.code) {
+                    self.stockForm.code = item.code;
+                }
+                if (item.name) {
+                    self.stockForm.name = item.name;
+                }
+                if (item.market) {
+                    self.stockForm.market = item.market;
+                }
+                if (item.currency) {
+                    self.stockForm.currency = item.currency;
+                }
                 self.$nextTick(function () {
                     if (self.$refs.stockForm) {
                         self.$refs.stockForm.clearValidate();

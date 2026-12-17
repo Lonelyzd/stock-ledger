@@ -311,10 +311,34 @@
                width="480px" :close-on-click-modal="false">
         <el-form ref="stockForm" :model="stockForm" :rules="stockRules" label-width="90px" size="small">
             <el-form-item label="代码" prop="code">
-                <el-input v-model.trim="stockForm.code" placeholder="如 600519" maxlength="32"></el-input>
+                <el-autocomplete v-model.trim="stockForm.code" :fetch-suggestions="lookupStocks"
+                                 :debounce="250" :trigger-on-focus="false" value-key="code"
+                                 placeholder="输入代码/名称/拼音，如 600519" maxlength="32"
+                                 popper-class="stock-sug-popper" style="width: 100%"
+                                 @select="applyStockSuggestion">
+                    <template slot-scope="{ item }">
+                        <div class="stock-sug">
+                            <span class="stock-sug-code">{{ item.code }}</span>
+                            <span class="stock-sug-name">{{ item.name }}</span>
+                            <span class="stock-sug-market">{{ item.exchange || item.market }}</span>
+                        </div>
+                    </template>
+                </el-autocomplete>
             </el-form-item>
             <el-form-item label="名称" prop="name">
-                <el-input v-model.trim="stockForm.name" placeholder="如 贵州茅台" maxlength="64"></el-input>
+                <el-autocomplete v-model.trim="stockForm.name" :fetch-suggestions="lookupStocks"
+                                 :debounce="250" :trigger-on-focus="false" value-key="name"
+                                 placeholder="输入名称/代码/拼音，如 贵州茅台" maxlength="64"
+                                 popper-class="stock-sug-popper" style="width: 100%"
+                                 @select="applyStockSuggestion">
+                    <template slot-scope="{ item }">
+                        <div class="stock-sug">
+                            <span class="stock-sug-code">{{ item.code }}</span>
+                            <span class="stock-sug-name">{{ item.name }}</span>
+                            <span class="stock-sug-market">{{ item.exchange || item.market }}</span>
+                        </div>
+                    </template>
+                </el-autocomplete>
             </el-form-item>
             <el-form-item label="市场">
                 <el-select v-model="stockForm.market" style="width: 100%">
