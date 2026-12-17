@@ -11,6 +11,7 @@
 
 ## 功能
 
+- **多账户**：注册 / 登录，每个账户只能看到自己的股票、交易与分红，数据按 `user_id` 隔离。
 - **持仓管理**：记录股票代码、名称、市场、币种、当前价，现价支持表格内直接改。
 - **交易流水**：买入 / 卖出，记录成交价、数量、佣金、印花税、其他费用。
 - **分红记录**：每股分红、股数、扣税，自动算税后金额。
@@ -27,6 +28,7 @@
 | 后端 | Spring Boot 3.2.5 / Java 17 / Spring JDBC |
 | 数据库 | SQLite 3（`sqlite-jdbc`） |
 | 前端 | Vue 2.7 + Element UI 2.15（本地静态资源，无构建步骤） |
+| 认证 | HttpSession + PBKDF2-HMAC-SHA256 密码哈希 |
 | 部署 | Docker 多阶段构建，运行时仅 JRE |
 
 ## 快速开始
@@ -74,6 +76,23 @@ mvn clean package -DskipTests
 java -jar target/stock-ledger.jar
 ```
 
+## 账户与数据隔离
+
+首次打开页面会停在登录框，切到「注册」建一个账户即可（用户名 3-32 位字母数字下划线，密码 6-128 位）。
+
+- **隔离方式**：`stocks` 表带 `user_id`，唯一约束为 `(user_id, code, market)`，不同账户可以各自持有同一只股票；交易与分红通过所属股票继承归属。所有 SQL 都带 `user_id` 条件，跨账户读写一律返回 404，扫 `id` 猜不到别人的数据。
+- **会话**：登录成功后重建 Session（防会话固定），有效期 7 天，Cookie 为 `HttpOnly` 的 `JSESSIONID`。
+- **登录态**：前端每个请求带 `credentials: same-origin`；任何接口返回 401 会立刻退回登录页。
+- **密码**：PBKDF2-HMAC-SHA256，21 万次迭代、每密码独立 16 字节随机盐，库里不存明文。
+- **备份范围**：「导出 JSON / CSV」只导出当前登录账户的数据；换账户导出即得到另一份。
+- **库文件层面**：所有账户共用一个 `.db`，文件级备份/恢复是全账户一起。
+
+### 旧版本库自动升级
+
+老版本（无账户）的 `data/portfolio.db` 直接启动新版即可：启动时 `SchemaMigration` 会给 `stocks` 补 `user_id` 列、重建唯一约束并保留全部旧数据（旧数据的 `user_id` 为空）。
+
+> 第一个注册的账户会自动认领这些无主旧数据，之后注册的账户从空账户开始。所以升级后请先用你原本的主账户注册。迁移是幂等的，重复启动不会重复执行。
+
 ## 配置项
 
 全部通过环境变量注入，无需改代码：
@@ -109,8 +128,14 @@ java -jar target/stock-ledger.jar
 
 ## API
 
+除 `/api/auth/*` 外，所有接口都要求已登录，未登录返回 `401 {"error":"请先登录"}`。
+
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
+| POST | `/api/auth/register` | 注册并自动登录 |
+| POST | `/api/auth/login` | 登录 |
+| POST | `/api/auth/logout` | 退出登录 |
+| GET | `/api/auth/me` | 当前用户，未登录 401 |
 | GET | `/api/portfolio` | 持仓指标 + 分币种汇总 + 全部交易 + 全部分红 |
 | POST | `/api/stocks` | 新增股票 |
 | PUT | `/api/stocks/{id}` | 编辑股票 |
@@ -139,6 +164,19 @@ curl -X POST http://127.0.0.1:8080/api/trades \
   -d '{"stockId":1,"side":"buy","tradeDate":"2026-01-06","price":1480,"quantity":100,"commission":5,"stampTax":0}'
 ```
 
+## 测试
+
+```bash
+mvn test
+```
+
+两组测试：
+
+- `PortfolioServiceTest`：Mockito 打桩仓储，验证成本与收益计算口径（买卖结转、分红扣税、清仓、收益率）。
+- `AccountIsolationTest`：真实 SQLite 内存库 + 真实 SQL，验证注册登录、用户名大小写不敏感、密码错误 401、两账户同名股票共存、跨账户读写 404、导出只含本账户数据。
+
+> 在受限容器里跑 Mockito 可能报 `Could not self-attach to current VM`，属环境限制，本地 IDE 或 CI 上正常。只想验证编译可加 `-DskipTests`。
+
 ## 数据备份与恢复
 
 - **在线备份**：页面右上角「导出 → JSON 备份（可回导）」。
@@ -155,11 +193,13 @@ stock-ledger/
 ├── src/main/java/com/lonelyzd/stockledger/
 │   ├── StockLedgerApplication.java
 │   ├── common/          # 统一异常与错误响应
-│   ├── domain/          # Stock / Trade / Dividend
+│   ├── db/              # 旧库自动迁移
+│   ├── domain/          # Stock / Trade / Dividend / User
 │   ├── dto/             # 请求体、指标、汇总、导入结构
-│   ├── repo/            # JdbcTemplate + SQLite
-│   ├── service/         # 成本与收益计算、业务校验
-│   └── web/             # REST 接口
+│   ├── repo/            # JdbcTemplate + SQLite（全部带 user_id）
+│   ├── security/        # 密码哈希
+│   ├── service/         # 认证、成本与收益计算、业务校验
+│   └── web/             # REST 接口 + 登录拦截器
 ├── src/main/resources/
 │   ├── application.yml
 │   ├── schema.sql
@@ -169,7 +209,8 @@ stock-ledger/
 
 ## 部署建议
 
-- 这是**单用户、无认证**的自托管工具。不要直接暴露到公网；需要外网访问时请放在反向代理（Nginx / Caddy / 群晖反代）后面并加 Basic Auth 或接入统一鉴权。
+- 内置了账户体系，但**没有 HTTPS、没有找回密码、没有限流**。外网访问请务必挂反向代理（Nginx / Caddy / 群晖反代）并启用 HTTPS，勿用 HTTP 明文传密码。
+- 适合家庭 / 小团队自用；如需公网多租户使用，建议再加注册开关、密码重置与登录限流。
 - SQLite 并发能力有限，已限制为单连接串行写入，适合个人量级（几千条记录无压力）。
 - 想换数据库（MySQL / PostgreSQL）时，替换 `sqlite-jdbc` 依赖、数据源配置，并把 `RETURNING id` 改回自增主键回填即可，业务代码无需改动。
 
@@ -178,7 +219,7 @@ stock-ledger/
 - [ ] 交易手续费模板（按券商费率自动算佣金 / 印花税）
 - [ ] 定投计划与提醒
 - [ ] 历史净值曲线与年度收益对比
-- [ ] 多用户与登录鉴权
+- [x] 多用户与登录鉴权（账户 + 数据隔离）
 
 ## License
 

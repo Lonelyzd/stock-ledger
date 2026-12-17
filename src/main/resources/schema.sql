@@ -1,5 +1,15 @@
+-- 用户表：用户名大小写不敏感唯一（COLLATE NOCASE，仅对 ASCII 生效，注册时限制为字母数字下划线）
+CREATE TABLE IF NOT EXISTS users (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    username      TEXT    NOT NULL COLLATE NOCASE UNIQUE,
+    password_hash TEXT    NOT NULL,
+    created_at    TEXT    NOT NULL
+);
+
+-- 股票表：user_id 为空表示「尚未归属任何账户」的遗留数据，第一个注册的账户会认领
 CREATE TABLE IF NOT EXISTS stocks (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id       INTEGER REFERENCES users(id) ON DELETE CASCADE,
     code          TEXT    NOT NULL,
     name          TEXT    NOT NULL,
     market        TEXT    NOT NULL DEFAULT 'A股',
@@ -8,8 +18,11 @@ CREATE TABLE IF NOT EXISTS stocks (
     price_date    TEXT,
     note          TEXT,
     created_at    TEXT    NOT NULL,
-    UNIQUE (code, market)
+    UNIQUE (user_id, code, market)
 );
+
+-- 注意：stocks(user_id) 的索引由 SchemaMigration 创建。旧版本 db 里 stocks 还没有 user_id 列，
+-- 若在这里建索引会导致启动直接失败（no such column: user_id）。
 
 CREATE TABLE IF NOT EXISTS trades (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,

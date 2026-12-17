@@ -47,10 +47,10 @@ public class PortfolioService {
 
     // ==================== 查询与计算 ====================
 
-    public PortfolioResponse buildPortfolio() {
-        List<Stock> stocks = repo.findAllStocks();
-        List<Trade> trades = repo.findAllTrades();
-        List<Dividend> dividends = repo.findAllDividends();
+    public PortfolioResponse buildPortfolio(long userId) {
+        List<Stock> stocks = repo.findAllStocks(userId);
+        List<Trade> trades = repo.findAllTrades(userId);
+        List<Dividend> dividends = repo.findAllDividends(userId);
 
         Map<Long, List<Trade>> tradesByStock = trades.stream()
                 .collect(Collectors.groupingBy(Trade::stockId));
@@ -216,13 +216,13 @@ public class PortfolioService {
     // ==================== 股票 ====================
 
     @Transactional
-    public long createStock(StockRequest req) {
+    public long createStock(long userId, StockRequest req) {
         String code = req.code().trim();
         String name = req.name().trim();
         String market = blankToDefault(req.market(), "A股");
         String currency = blankToDefault(req.currency(), "CNY");
 
-        if (repo.findStockByCodeAndMarket(code, market).isPresent()) {
+        if (repo.findStockByCodeAndMarket(userId, code, market).isPresent()) {
             throw new ApiException("该股票已存在（代码 + 市场重复）");
         }
 
@@ -236,19 +236,19 @@ public class PortfolioService {
         }
         checkDate(priceDate, "价格日期", false);
 
-        return repo.insertStock(code, name, market, currency, price, priceDate,
+        return repo.insertStock(userId, code, name, market, currency, price, priceDate,
                 blankToNull(req.note()), now());
     }
 
     @Transactional
-    public void updateStock(long id, StockRequest req) {
-        Stock existing = requireStock(id);
+    public void updateStock(long userId, long id, StockRequest req) {
+        Stock existing = requireStock(userId, id);
         String code = req.code().trim();
         String name = req.name().trim();
         String market = blankToDefault(req.market(), "A股");
         String currency = blankToDefault(req.currency(), "CNY");
 
-        repo.findStockByCodeAndMarket(code, market).ifPresent(other -> {
+        repo.findStockByCodeAndMarket(userId, code, market).ifPresent(other -> {
             if (!other.id().equals(existing.id())) {
                 throw new ApiException("该股票已存在（代码 + 市场重复）");
             }
@@ -264,7 +264,7 @@ public class PortfolioService {
         }
         checkDate(priceDate, "价格日期", false);
 
-        int updated = repo.updateStock(id, code, name, market, currency, price, priceDate,
+        int updated = repo.updateStock(userId, id, code, name, market, currency, price, priceDate,
                 blankToNull(req.note()));
         if (updated == 0) {
             throw new ApiException(404, "股票不存在");
@@ -272,8 +272,8 @@ public class PortfolioService {
     }
 
     @Transactional
-    public void updatePrice(long id, PriceRequest req) {
-        requireStock(id);
+    public void updatePrice(long userId, long id, PriceRequest req) {
+        requireStock(userId, id);
         String priceDate = blankToNull(req.priceDate());
         if (req.price() != null && priceDate == null) {
             priceDate = today();
@@ -282,61 +282,61 @@ public class PortfolioService {
             priceDate = null;
         }
         checkDate(priceDate, "价格日期", false);
-        repo.updateStockPrice(id, req.price(), priceDate);
+        repo.updateStockPrice(userId, id, req.price(), priceDate);
     }
 
     @Transactional
-    public void deleteStock(long id) {
-        requireStock(id);
-        repo.deleteStock(id);
+    public void deleteStock(long userId, long id) {
+        requireStock(userId, id);
+        repo.deleteStock(userId, id);
     }
 
     // ==================== 交易 ====================
 
     @Transactional
-    public long createTrade(TradeRequest req) {
-        requireStock(req.stockId());
+    public long createTrade(long userId, TradeRequest req) {
+        requireStock(userId, req.stockId());
         String side = normalizeSide(req.side());
         checkDate(req.tradeDate(), "成交日期", true);
 
         long id = repo.insertTrade(req.stockId(), req.tradeDate().trim(), side, req.price(),
                 req.quantity(), nz(req.commission()), nz(req.stampTax()), nz(req.otherFee()),
                 blankToNull(req.note()), now());
-        validatePosition(req.stockId());
+        validatePosition(userId, req.stockId());
         return id;
     }
 
     @Transactional
-    public void updateTrade(long id, TradeRequest req) {
-        Trade existing = repo.findTrade(id)
+    public void updateTrade(long userId, long id, TradeRequest req) {
+        Trade existing = repo.findTrade(userId, id)
                 .orElseThrow(() -> new ApiException(404, "交易记录不存在"));
-        requireStock(req.stockId());
+        requireStock(userId, req.stockId());
         String side = normalizeSide(req.side());
         checkDate(req.tradeDate(), "成交日期", true);
 
-        int updated = repo.updateTrade(id, req.stockId(), req.tradeDate().trim(), side, req.price(),
+        int updated = repo.updateTrade(userId, id, req.stockId(), req.tradeDate().trim(), side, req.price(),
                 req.quantity(), nz(req.commission()), nz(req.stampTax()), nz(req.otherFee()),
                 blankToNull(req.note()));
         if (updated == 0) {
             throw new ApiException(404, "交易记录不存在");
         }
-        validatePosition(req.stockId());
+        validatePosition(userId, req.stockId());
         if (!existing.stockId().equals(req.stockId())) {
-            validatePosition(existing.stockId());
+            validatePosition(userId, existing.stockId());
         }
     }
 
     @Transactional
-    public void deleteTrade(long id) {
-        repo.findTrade(id).orElseThrow(() -> new ApiException(404, "交易记录不存在"));
-        repo.deleteTrade(id);
+    public void deleteTrade(long userId, long id) {
+        repo.findTrade(userId, id).orElseThrow(() -> new ApiException(404, "交易记录不存在"));
+        repo.deleteTrade(userId, id);
     }
 
     // ==================== 分红 ====================
 
     @Transactional
-    public long createDividend(DividendRequest req) {
-        requireStock(req.stockId());
+    public long createDividend(long userId, DividendRequest req) {
+        requireStock(userId, req.stockId());
         checkDate(req.payDate(), "到账日期", true);
         checkDate(blankToNull(req.exDate()), "除权除息日", false);
         return repo.insertDividend(req.stockId(), blankToNull(req.exDate()), req.payDate().trim(),
@@ -344,12 +344,12 @@ public class PortfolioService {
     }
 
     @Transactional
-    public void updateDividend(long id, DividendRequest req) {
-        repo.findDividend(id).orElseThrow(() -> new ApiException(404, "分红记录不存在"));
-        requireStock(req.stockId());
+    public void updateDividend(long userId, long id, DividendRequest req) {
+        repo.findDividend(userId, id).orElseThrow(() -> new ApiException(404, "分红记录不存在"));
+        requireStock(userId, req.stockId());
         checkDate(req.payDate(), "到账日期", true);
         checkDate(blankToNull(req.exDate()), "除权除息日", false);
-        int updated = repo.updateDividend(id, req.stockId(), blankToNull(req.exDate()),
+        int updated = repo.updateDividend(userId, id, req.stockId(), blankToNull(req.exDate()),
                 req.payDate().trim(), req.perShare(), req.quantity(), nz(req.tax()),
                 blankToNull(req.note()));
         if (updated == 0) {
@@ -358,23 +358,23 @@ public class PortfolioService {
     }
 
     @Transactional
-    public void deleteDividend(long id) {
-        repo.findDividend(id).orElseThrow(() -> new ApiException(404, "分红记录不存在"));
-        repo.deleteDividend(id);
+    public void deleteDividend(long userId, long id) {
+        repo.findDividend(userId, id).orElseThrow(() -> new ApiException(404, "分红记录不存在"));
+        repo.deleteDividend(userId, id);
     }
 
     // ==================== 导入导出 ====================
 
-    public ImportPayload exportPayload() {
-        List<ImportPayload.StockRow> stocks = repo.findAllStocks().stream()
+    public ImportPayload exportPayload(long userId) {
+        List<ImportPayload.StockRow> stocks = repo.findAllStocks(userId).stream()
                 .map(s -> new ImportPayload.StockRow(s.id(), s.code(), s.name(), s.market(),
                         s.currency(), s.currentPrice(), s.priceDate(), s.note()))
                 .toList();
-        List<ImportPayload.TradeRow> trades = repo.findAllTrades().stream()
+        List<ImportPayload.TradeRow> trades = repo.findAllTrades(userId).stream()
                 .map(t -> new ImportPayload.TradeRow(t.stockId(), t.tradeDate(), t.side(), t.price(),
                         t.quantity(), t.commission(), t.stampTax(), t.otherFee(), t.note()))
                 .toList();
-        List<ImportPayload.DividendRow> dividends = repo.findAllDividends().stream()
+        List<ImportPayload.DividendRow> dividends = repo.findAllDividends(userId).stream()
                 .map(d -> new ImportPayload.DividendRow(d.stockId(), d.exDate(), d.payDate(),
                         d.perShare(), d.quantity(), d.tax(), d.note()))
                 .toList();
@@ -382,7 +382,7 @@ public class PortfolioService {
     }
 
     @Transactional
-    public ImportResult importPayload(ImportPayload payload) {
+    public ImportResult importPayload(long userId, ImportPayload payload) {
         Map<Long, Long> idMap = new HashMap<>();
         int importedStocks = 0;
         int importedTrades = 0;
@@ -398,13 +398,13 @@ public class PortfolioService {
             String market = blankToDefault(row.market(), "A股");
             String currency = blankToDefault(row.currency(), "CNY");
             try {
-                Optional<Stock> existing = repo.findStockByCodeAndMarket(row.code().trim(), market);
+                Optional<Stock> existing = repo.findStockByCodeAndMarket(userId, row.code().trim(), market);
                 if (existing.isPresent()) {
                     if (row.id() != null) {
                         idMap.put(row.id(), existing.get().id());
                     }
                 } else {
-                    long newId = repo.insertStock(row.code().trim(), row.name().trim(), market,
+                    long newId = repo.insertStock(userId, row.code().trim(), row.name().trim(), market,
                             currency, row.currentPrice(), blankToNull(row.priceDate()),
                             blankToNull(row.note()), now());
                     if (row.id() != null) {
@@ -418,7 +418,7 @@ public class PortfolioService {
         }
 
         for (ImportPayload.TradeRow row : safe(payload.trades())) {
-            Long stockId = resolveStockId(row.stockId(), idMap);
+            Long stockId = resolveStockId(userId, row.stockId(), idMap);
             if (stockId == null || row.price() == null || row.quantity() == null
                     || row.quantity() <= 0 || row.tradeDate() == null) {
                 skipped++;
@@ -435,7 +435,7 @@ public class PortfolioService {
         }
 
         for (ImportPayload.DividendRow row : safe(payload.dividends())) {
-            Long stockId = resolveStockId(row.stockId(), idMap);
+            Long stockId = resolveStockId(userId, row.stockId(), idMap);
             if (stockId == null || row.perShare() == null || row.quantity() == null
                     || row.quantity() <= 0 || row.payDate() == null) {
                 skipped++;
@@ -453,7 +453,7 @@ public class PortfolioService {
         return new ImportResult(importedStocks, importedTrades, importedDividends, skipped);
     }
 
-    private Long resolveStockId(Long requestedId, Map<Long, Long> idMap) {
+    private Long resolveStockId(long userId, Long requestedId, Map<Long, Long> idMap) {
         if (requestedId == null) {
             return null;
         }
@@ -461,7 +461,7 @@ public class PortfolioService {
         if (mapped != null) {
             return mapped;
         }
-        return repo.findStock(requestedId).map(Stock::id).orElse(null);
+        return repo.findStock(userId, requestedId).map(Stock::id).orElse(null);
     }
 
     private static <T> List<T> safe(List<T> list) {
@@ -470,9 +470,9 @@ public class PortfolioService {
 
     // ==================== 工具方法 ====================
 
-    private void validatePosition(long stockId) {
+    private void validatePosition(long userId, long stockId) {
         long qty = 0;
-        for (Trade trade : repo.findTradesByStock(stockId)) {
+        for (Trade trade : repo.findTradesByStock(userId, stockId)) {
             qty += SIDE_BUY.equals(trade.side()) ? trade.quantity() : -trade.quantity();
             if (qty < 0) {
                 throw new ApiException("卖出数量超过持仓，请先补充更早的买入记录");
@@ -480,8 +480,8 @@ public class PortfolioService {
         }
     }
 
-    private Stock requireStock(long id) {
-        return repo.findStock(id).orElseThrow(() -> new ApiException(404, "股票不存在"));
+    private Stock requireStock(long userId, long id) {
+        return repo.findStock(userId, id).orElseThrow(() -> new ApiException(404, "股票不存在"));
     }
 
     private static String normalizeSide(String side) {

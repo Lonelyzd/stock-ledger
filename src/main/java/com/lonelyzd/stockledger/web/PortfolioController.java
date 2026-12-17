@@ -14,6 +14,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -40,26 +41,28 @@ public class PortfolioController {
     }
 
     @GetMapping("/portfolio")
-    public PortfolioResponse portfolio() {
-        return service.buildPortfolio();
+    public PortfolioResponse portfolio(@RequestAttribute("userId") long userId) {
+        return service.buildPortfolio(userId);
     }
 
     @PostMapping("/import")
-    public ImportResult importData(@RequestBody ImportPayload payload) {
-        return service.importPayload(payload);
+    public ImportResult importData(@RequestAttribute("userId") long userId,
+                                   @RequestBody ImportPayload payload) {
+        return service.importPayload(userId, payload);
     }
 
     @GetMapping("/export/json")
-    public ResponseEntity<byte[]> exportJson() throws JsonProcessingException {
+    public ResponseEntity<byte[]> exportJson(@RequestAttribute("userId") long userId)
+            throws JsonProcessingException {
         byte[] bytes = objectMapper.writerWithDefaultPrettyPrinter()
-                .writeValueAsBytes(service.exportPayload());
+                .writeValueAsBytes(service.exportPayload(userId));
         return download(bytes, "application/json;charset=UTF-8",
                 "stock-ledger-" + LocalDate.now() + ".json");
     }
 
     @GetMapping("/export/trades.csv")
-    public ResponseEntity<byte[]> exportTradesCsv() {
-        PortfolioResponse portfolio = service.buildPortfolio();
+    public ResponseEntity<byte[]> exportTradesCsv(@RequestAttribute("userId") long userId) {
+        PortfolioResponse portfolio = service.buildPortfolio(userId);
         Map<Long, StockMetrics> index = indexStocks(portfolio);
 
         List<String[]> rows = new ArrayList<>();
@@ -84,8 +87,8 @@ public class PortfolioController {
     }
 
     @GetMapping("/export/dividends.csv")
-    public ResponseEntity<byte[]> exportDividendsCsv() {
-        PortfolioResponse portfolio = service.buildPortfolio();
+    public ResponseEntity<byte[]> exportDividendsCsv(@RequestAttribute("userId") long userId) {
+        PortfolioResponse portfolio = service.buildPortfolio(userId);
         Map<Long, StockMetrics> index = indexStocks(portfolio);
 
         List<String[]> rows = new ArrayList<>();

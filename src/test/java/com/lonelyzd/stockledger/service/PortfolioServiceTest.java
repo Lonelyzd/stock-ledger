@@ -24,6 +24,8 @@ import static org.mockito.Mockito.when;
  */
 class PortfolioServiceTest {
 
+    private static final long USER = 7L;
+
     private final PortfolioRepository repo = mock(PortfolioRepository.class);
     private final PortfolioService service = new PortfolioService(repo);
 
@@ -40,10 +42,10 @@ class PortfolioServiceTest {
     }
 
     private StockMetrics single(Stock stock, List<Trade> trades, List<Dividend> dividends) {
-        when(repo.findAllStocks()).thenReturn(List.of(stock));
-        when(repo.findAllTrades()).thenReturn(trades);
-        when(repo.findAllDividends()).thenReturn(dividends);
-        PortfolioResponse response = service.buildPortfolio();
+        when(repo.findAllStocks(USER)).thenReturn(List.of(stock));
+        when(repo.findAllTrades(USER)).thenReturn(trades);
+        when(repo.findAllDividends(USER)).thenReturn(dividends);
+        PortfolioResponse response = service.buildPortfolio(USER);
         assertEquals(1, response.stocks().size());
         return response.stocks().get(0);
     }
@@ -121,11 +123,11 @@ class PortfolioServiceTest {
         Trade buyUsd = new Trade(2L, 2L, "2026-01-06", "buy", new BigDecimal("150"), 10,
                 BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, null);
 
-        when(repo.findAllStocks()).thenReturn(List.of(cny, usd));
-        when(repo.findAllTrades()).thenReturn(List.of(buyCny, buyUsd));
-        when(repo.findAllDividends()).thenReturn(List.of());
+        when(repo.findAllStocks(USER)).thenReturn(List.of(cny, usd));
+        when(repo.findAllTrades(USER)).thenReturn(List.of(buyCny, buyUsd));
+        when(repo.findAllDividends(USER)).thenReturn(List.of());
 
-        PortfolioResponse response = service.buildPortfolio();
+        PortfolioResponse response = service.buildPortfolio(USER);
 
         assertEquals(2, response.summary().size());
         assertEquals("CNY", response.summary().get(0).currency());

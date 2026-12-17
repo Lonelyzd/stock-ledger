@@ -13,8 +13,24 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * 所有读写都带 userId：账户之间互相看不到、也改不动对方的数据。
+ */
 @Repository
 public class PortfolioRepository {
+
+    private static final String STOCK_COLUMNS =
+            "id, code, name, market, currency, current_price, price_date, note, created_at";
+    private static final String TRADE_COLUMNS =
+            "t.id, t.stock_id, t.trade_date, t.side, t.price, t.quantity, t.commission, "
+                    + "t.stamp_tax, t.other_fee, t.note, t.created_at";
+    private static final String DIVIDEND_COLUMNS =
+            "d.id, d.stock_id, d.ex_date, d.pay_date, d.per_share, d.quantity, d.tax, d.note, d.created_at";
+    /** 交易 / 分红行是否归属于当前账户 */
+    private static final String TRADE_OWNED =
+            "EXISTS (SELECT 1 FROM stocks WHERE stocks.id = trades.stock_id AND stocks.user_id = ?)";
+    private static final String DIVIDEND_OWNED =
+            "EXISTS (SELECT 1 FROM stocks WHERE stocks.id = dividends.stock_id AND stocks.user_id = ?)";
 
     private final JdbcTemplate jdbc;
 
@@ -64,60 +80,70 @@ public class PortfolioRepository {
 
     // ---------------- stocks ----------------
 
-    public List<Stock> findAllStocks() {
-        return jdbc.query("SELECT * FROM stocks ORDER BY market, code", STOCK_MAPPER);
+    public List<Stock> findAllStocks(long userId) {
+        return jdbc.query("SELECT " + STOCK_COLUMNS + " FROM stocks WHERE user_id = ? "
+                + "ORDER BY market, code", STOCK_MAPPER, userId);
     }
 
-    public Optional<Stock> findStock(long id) {
-        List<Stock> list = jdbc.query("SELECT * FROM stocks WHERE id = ?", STOCK_MAPPER, id);
+    public Optional<Stock> findStock(long userId, long id) {
+        List<Stock> list = jdbc.query("SELECT " + STOCK_COLUMNS
+                + " FROM stocks WHERE id = ? AND user_id = ?", STOCK_MAPPER, id, userId);
         return list.stream().findFirst();
     }
 
-    public Optional<Stock> findStockByCodeAndMarket(String code, String market) {
-        List<Stock> list = jdbc.query(
-                "SELECT * FROM stocks WHERE code = ? AND market = ?", STOCK_MAPPER, code, market);
+    public Optional<Stock> findStockByCodeAndMarket(long userId, String code, String market) {
+        List<Stock> list = jdbc.query("SELECT " + STOCK_COLUMNS
+                        + " FROM stocks WHERE user_id = ? AND code = ? AND market = ?",
+                STOCK_MAPPER, userId, code, market);
         return list.stream().findFirst();
     }
 
-    public long insertStock(String code, String name, String market, String currency,
+    public long insertStock(long userId, String code, String name, String market, String currency,
                             BigDecimal currentPrice, String priceDate, String note, String createdAt) {
         Long id = jdbc.queryForObject(
-                "INSERT INTO stocks (code, name, market, currency, current_price, price_date, note, created_at) " +
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
-                Long.class, code, name, market, currency, currentPrice, priceDate, note, createdAt);
+                "INSERT INTO stocks (user_id, code, name, market, currency, current_price, price_date, "
+                        + "note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                Long.class, userId, code, name, market, currency, currentPrice, priceDate, note, createdAt);
         return id == null ? 0L : id;
     }
 
-    public int updateStock(long id, String code, String name, String market, String currency,
+    public int updateStock(long userId, long id, String code, String name, String market, String currency,
                            BigDecimal currentPrice, String priceDate, String note) {
         return jdbc.update(
-                "UPDATE stocks SET code = ?, name = ?, market = ?, currency = ?, " +
-                        "current_price = ?, price_date = ?, note = ? WHERE id = ?",
-                code, name, market, currency, currentPrice, priceDate, note, id);
+                "UPDATE stocks SET code = ?, name = ?, market = ?, currency = ?, "
+                        + "current_price = ?, price_date = ?, note = ? WHERE id = ? AND user_id = ?",
+                code, name, market, currency, currentPrice, priceDate, note, id, userId);
     }
 
-    public int updateStockPrice(long id, BigDecimal price, String priceDate) {
-        return jdbc.update("UPDATE stocks SET current_price = ?, price_date = ? WHERE id = ?",
-                price, priceDate, id);
+    public int updateStockPrice(long userId, long id, BigDecimal price, String priceDate) {
+        return jdbc.update("UPDATE stocks SET current_price = ?, price_date = ? "
+                + "WHERE id = ? AND user_id = ?", price, priceDate, id, userId);
     }
 
-    public int deleteStock(long id) {
-        return jdbc.update("DELETE FROM stocks WHERE id = ?", id);
+    public int deleteStock(long userId, long id) {
+        return jdbc.update("DELETE FROM stocks WHERE id = ? AND user_id = ?", id, userId);
     }
 
     // ---------------- trades ----------------
 
-    public List<Trade> findAllTrades() {
-        return jdbc.query("SELECT * FROM trades ORDER BY trade_date, id", TRADE_MAPPER);
+    public List<Trade> findAllTrades(long userId) {
+        return jdbc.query("SELECT " + TRADE_COLUMNS
+                + " FROM trades t JOIN stocks s ON s.id = t.stock_id"
+                + " WHERE s.user_id = ? ORDER BY t.trade_date, t.id", TRADE_MAPPER, userId);
     }
 
-    public List<Trade> findTradesByStock(long stockId) {
-        return jdbc.query(
-                "SELECT * FROM trades WHERE stock_id = ? ORDER BY trade_date, id", TRADE_MAPPER, stockId);
+    public List<Trade> findTradesByStock(long userId, long stockId) {
+        return jdbc.query("SELECT " + TRADE_COLUMNS
+                        + " FROM trades t JOIN stocks s ON s.id = t.stock_id"
+                        + " WHERE t.stock_id = ? AND s.user_id = ? ORDER BY t.trade_date, t.id",
+                TRADE_MAPPER, stockId, userId);
     }
 
-    public Optional<Trade> findTrade(long id) {
-        List<Trade> list = jdbc.query("SELECT * FROM trades WHERE id = ?", TRADE_MAPPER, id);
+    public Optional<Trade> findTrade(long userId, long id) {
+        List<Trade> list = jdbc.query("SELECT " + TRADE_COLUMNS
+                        + " FROM trades t JOIN stocks s ON s.id = t.stock_id"
+                        + " WHERE t.id = ? AND s.user_id = ?",
+                TRADE_MAPPER, id, userId);
         return list.stream().findFirst();
     }
 
@@ -125,60 +151,68 @@ public class PortfolioRepository {
                             BigDecimal commission, BigDecimal stampTax, BigDecimal otherFee,
                             String note, String createdAt) {
         Long id = jdbc.queryForObject(
-                "INSERT INTO trades (stock_id, trade_date, side, price, quantity, commission, stamp_tax, " +
-                        "other_fee, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                "INSERT INTO trades (stock_id, trade_date, side, price, quantity, commission, stamp_tax, "
+                        + "other_fee, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
                 Long.class, stockId, tradeDate, side, price, quantity, commission, stampTax, otherFee,
                 note, createdAt);
         return id == null ? 0L : id;
     }
 
-    public int updateTrade(long id, long stockId, String tradeDate, String side, BigDecimal price,
-                           long quantity, BigDecimal commission, BigDecimal stampTax, BigDecimal otherFee,
-                           String note) {
+    public int updateTrade(long userId, long id, long stockId, String tradeDate, String side,
+                           BigDecimal price, long quantity, BigDecimal commission, BigDecimal stampTax,
+                           BigDecimal otherFee, String note) {
         return jdbc.update(
-                "UPDATE trades SET stock_id = ?, trade_date = ?, side = ?, price = ?, quantity = ?, " +
-                        "commission = ?, stamp_tax = ?, other_fee = ?, note = ? WHERE id = ?",
-                stockId, tradeDate, side, price, quantity, commission, stampTax, otherFee, note, id);
+                "UPDATE trades SET stock_id = ?, trade_date = ?, side = ?, price = ?, quantity = ?, "
+                        + "commission = ?, stamp_tax = ?, other_fee = ?, note = ? "
+                        + "WHERE id = ? AND " + TRADE_OWNED,
+                stockId, tradeDate, side, price, quantity, commission, stampTax, otherFee, note, id, userId);
     }
 
-    public int deleteTrade(long id) {
-        return jdbc.update("DELETE FROM trades WHERE id = ?", id);
+    public int deleteTrade(long userId, long id) {
+        return jdbc.update("DELETE FROM trades WHERE id = ? AND " + TRADE_OWNED, id, userId);
     }
 
     // ---------------- dividends ----------------
 
-    public List<Dividend> findAllDividends() {
-        return jdbc.query("SELECT * FROM dividends ORDER BY pay_date, id", DIVIDEND_MAPPER);
+    public List<Dividend> findAllDividends(long userId) {
+        return jdbc.query("SELECT " + DIVIDEND_COLUMNS
+                + " FROM dividends d JOIN stocks s ON s.id = d.stock_id"
+                + " WHERE s.user_id = ? ORDER BY d.pay_date, d.id", DIVIDEND_MAPPER, userId);
     }
 
-    public List<Dividend> findDividendsByStock(long stockId) {
-        return jdbc.query(
-                "SELECT * FROM dividends WHERE stock_id = ? ORDER BY pay_date, id", DIVIDEND_MAPPER, stockId);
+    public List<Dividend> findDividendsByStock(long userId, long stockId) {
+        return jdbc.query("SELECT " + DIVIDEND_COLUMNS
+                        + " FROM dividends d JOIN stocks s ON s.id = d.stock_id"
+                        + " WHERE d.stock_id = ? AND s.user_id = ? ORDER BY d.pay_date, d.id",
+                DIVIDEND_MAPPER, stockId, userId);
     }
 
-    public Optional<Dividend> findDividend(long id) {
-        List<Dividend> list = jdbc.query("SELECT * FROM dividends WHERE id = ?", DIVIDEND_MAPPER, id);
+    public Optional<Dividend> findDividend(long userId, long id) {
+        List<Dividend> list = jdbc.query("SELECT " + DIVIDEND_COLUMNS
+                        + " FROM dividends d JOIN stocks s ON s.id = d.stock_id"
+                        + " WHERE d.id = ? AND s.user_id = ?",
+                DIVIDEND_MAPPER, id, userId);
         return list.stream().findFirst();
     }
 
     public long insertDividend(long stockId, String exDate, String payDate, BigDecimal perShare,
                                long quantity, BigDecimal tax, String note, String createdAt) {
         Long id = jdbc.queryForObject(
-                "INSERT INTO dividends (stock_id, ex_date, pay_date, per_share, quantity, tax, note, created_at) " +
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                "INSERT INTO dividends (stock_id, ex_date, pay_date, per_share, quantity, tax, note, created_at) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
                 Long.class, stockId, exDate, payDate, perShare, quantity, tax, note, createdAt);
         return id == null ? 0L : id;
     }
 
-    public int updateDividend(long id, long stockId, String exDate, String payDate, BigDecimal perShare,
-                              long quantity, BigDecimal tax, String note) {
+    public int updateDividend(long userId, long id, long stockId, String exDate, String payDate,
+                              BigDecimal perShare, long quantity, BigDecimal tax, String note) {
         return jdbc.update(
-                "UPDATE dividends SET stock_id = ?, ex_date = ?, pay_date = ?, per_share = ?, quantity = ?, " +
-                        "tax = ?, note = ? WHERE id = ?",
-                stockId, exDate, payDate, perShare, quantity, tax, note, id);
+                "UPDATE dividends SET stock_id = ?, ex_date = ?, pay_date = ?, per_share = ?, quantity = ?, "
+                        + "tax = ?, note = ? WHERE id = ? AND " + DIVIDEND_OWNED,
+                stockId, exDate, payDate, perShare, quantity, tax, note, id, userId);
     }
 
-    public int deleteDividend(long id) {
-        return jdbc.update("DELETE FROM dividends WHERE id = ?", id);
+    public int deleteDividend(long userId, long id) {
+        return jdbc.update("DELETE FROM dividends WHERE id = ? AND " + DIVIDEND_OWNED, id, userId);
     }
 }

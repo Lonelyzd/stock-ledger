@@ -6,8 +6,15 @@
         window.Vue.use(window.ELEMENT);
     }
 
+    // 401 统一回调，由 Vue 实例注册，用于切回登录界面
+    var unauthorizedHandler = null;
+
     function request(url, options) {
-        var config = { method: (options && options.method) || 'GET', headers: {} };
+        var config = {
+            method: (options && options.method) || 'GET',
+            headers: {},
+            credentials: 'same-origin'
+        };
         if (options && options.body !== undefined && options.body !== null) {
             config.headers['Content-Type'] = 'application/json';
             config.body = JSON.stringify(options.body);
@@ -20,7 +27,14 @@
             return parsed.then(function (data) {
                 if (!response.ok) {
                     var message = data && data.error ? data.error : '请求失败（HTTP ' + response.status + '）';
-                    throw new Error(message);
+                    var error = new Error(message);
+                    error.status = response.status;
+                    var isAuthCall = url.indexOf('/api/auth/login') === 0
+                        || url.indexOf('/api/auth/register') === 0;
+                    if (response.status === 401 && !isAuthCall && unauthorizedHandler) {
+                        unauthorizedHandler();
+                    }
+                    throw error;
                 }
                 return data;
             });
@@ -62,6 +76,21 @@
         el: '#app',
         data: function () {
             return {
+                authChecked: false,
+                authMode: 'login',
+                authSubmitting: false,
+                currentUser: null,
+                authForm: { username: '', password: '' },
+                authRules: {
+                    username: [
+                        { required: true, message: '请输入用户名', trigger: 'blur' },
+                        { pattern: /^[A-Za-z0-9_]{3,32}$/, message: '3-32 位字母、数字或下划线', trigger: 'blur' }
+                    ],
+                    password: [
+                        { required: true, message: '请输入密码', trigger: 'blur' },
+                        { min: 6, max: 128, message: '密码长度 6-128 位', trigger: 'blur' }
+                    ]
+                },
                 loading: false,
                 saving: false,
                 stocks: [],
@@ -133,9 +162,71 @@
             }
         },
         created: function () {
-            this.load();
+            var self = this;
+            unauthorizedHandler = function () {
+                self.handleUnauthorized();
+            };
+            this.checkAuth();
         },
         methods: {
+            /* ---------- 账户 ---------- */
+            checkAuth: function () {
+                var self = this;
+                return request('/api/auth/me').then(function (user) {
+                    self.currentUser = user;
+                    self.authChecked = true;
+                    self.load();
+                }).catch(function () {
+                    self.currentUser = null;
+                    self.authChecked = true;
+                });
+            },
+            handleUnauthorized: function () {
+                if (this.currentUser) {
+                    this.$message.warning('登录已过期，请重新登录');
+                }
+                this.currentUser = null;
+                this.authChecked = true;
+                this.authMode = 'login';
+                this.authForm.password = '';
+                this.stocks = [];
+                this.summary = [];
+                this.trades = [];
+                this.dividends = [];
+            },
+            submitAuth: function () {
+                var self = this;
+                this.$refs.authForm.validate(function (valid) {
+                    if (!valid) {
+                        return;
+                    }
+                    var isLogin = self.authMode === 'login';
+                    self.authSubmitting = true;
+                    request(isLogin ? '/api/auth/login' : '/api/auth/register', {
+                        method: 'POST',
+                        body: { username: self.authForm.username, password: self.authForm.password }
+                    }).then(function (user) {
+                        self.currentUser = user;
+                        self.authForm.password = '';
+                        self.$message.success(isLogin ? '登录成功' : '注册成功，已自动登录');
+                        self.load();
+                    }).catch(function (error) {
+                        self.$message.error(error.message);
+                    }).then(function () {
+                        self.authSubmitting = false;
+                    });
+                });
+            },
+            logout: function () {
+                var self = this;
+                request('/api/auth/logout', { method: 'POST' }).catch(function () {
+                    // 会话已失效也直接回登录页
+                }).then(function () {
+                    self.handleUnauthorized();
+                    self.$message.success('已退出登录');
+                });
+            },
+
             load: function () {
                 var self = this;
                 self.loading = true;

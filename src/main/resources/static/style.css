@@ -308,3 +308,91 @@ body {
         width: 92% !important;
     }
 }
+
+/* ---------- 登录 / 注册 ---------- */
+.auth-mask {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: radial-gradient(1200px 600px at 20% 0%, #1e293b 0%, #0f172a 55%, #0b1220 100%);
+}
+
+.auth-card {
+    width: 100%;
+    max-width: 400px;
+    padding: 28px 28px 22px;
+    border-radius: 16px;
+    background: #ffffff;
+    box-shadow: 0 24px 60px rgba(8, 15, 30, 0.35);
+}
+
+.auth-brand {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 18px;
+}
+
+.auth-brand h2 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    color: #0f172a;
+}
+
+.auth-brand p {
+    margin: 2px 0 0;
+    font-size: 12px;
+}
+
+.auth-tabs {
+    margin-bottom: 4px;
+}
+
+.auth-submit {
+    width: 100%;
+    margin-top: 4px;
+}
+
+.auth-tip {
+    margin: 14px 0 0;
+    font-size: 12px;
+    line-height: 1.6;
+    text-align: center;
+}
+
+/* ---------- 顶栏账户信息 ---------- */
+.user-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.18);
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    color: #e2e8f0;
+    font-size: 12px;
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.user-chip i {
+    font-size: 13px;
+    color: #38bdf8;
+}
+
+.auth-loading {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: #cbd5e1;
+    font-size: 14px;
+}
+
+.auth-loading i {
+    font-size: 20px;
+}

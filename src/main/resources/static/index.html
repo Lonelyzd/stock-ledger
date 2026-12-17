@@ -10,6 +10,50 @@
 </head>
 <body>
 <div id="app" v-cloak>
+    <!-- 首次探测登录态 -->
+    <div class="auth-mask" v-if="!authChecked">
+        <div class="auth-loading"><i class="el-icon-loading"></i><span>正在加载…</span></div>
+    </div>
+
+    <!-- 登录 / 注册 -->
+    <div class="auth-mask" v-if="authChecked && !currentUser">
+        <div class="auth-card">
+            <div class="auth-brand">
+                <div class="logo">SL</div>
+                <div>
+                    <h2>Stock Ledger</h2>
+                    <p class="muted">自托管持仓账本 · 多账户数据隔离</p>
+                </div>
+            </div>
+
+            <el-tabs v-model="authMode" class="auth-tabs">
+                <el-tab-pane label="登录" name="login"></el-tab-pane>
+                <el-tab-pane label="注册" name="register"></el-tab-pane>
+            </el-tabs>
+
+            <el-form ref="authForm" :model="authForm" :rules="authRules" label-position="top" size="small"
+                     @submit.native.prevent="submitAuth">
+                <el-form-item label="用户名" prop="username">
+                    <el-input v-model.trim="authForm.username" maxlength="32" autocomplete="username"
+                              placeholder="3-32 位字母、数字或下划线" prefix-icon="el-icon-user"></el-input>
+                </el-form-item>
+                <el-form-item label="密码" prop="password">
+                    <el-input v-model="authForm.password" type="password" show-password maxlength="128"
+                              autocomplete="current-password" placeholder="至少 6 位"
+                              prefix-icon="el-icon-lock" @keyup.enter.native="submitAuth"></el-input>
+                </el-form-item>
+                <el-button type="primary" class="auth-submit" :loading="authSubmitting" @click="submitAuth">
+                    {{ authMode === 'login' ? '登 录' : '注册并登录' }}
+                </el-button>
+            </el-form>
+
+            <p class="auth-tip muted">
+                每个账户的股票、交易、分红完全隔离；用户名不区分大小写。
+            </p>
+        </div>
+    </div>
+
+    <template v-else-if="currentUser">
     <header class="topbar">
         <div class="brand">
             <div class="logo">SL</div>
@@ -33,6 +77,10 @@
             </el-dropdown>
             <input ref="fileInput" class="hidden-input" type="file" accept="application/json,.json"
                    @change="onImportFile">
+            <span class="user-chip" :title="'当前账户：' + currentUser.username">
+                <i class="el-icon-user"></i>{{ currentUser.username }}
+            </span>
+            <el-button size="small" icon="el-icon-switch-button" @click="logout">退出</el-button>
         </div>
     </header>
 
@@ -256,6 +304,7 @@
             <span class="muted">数据保存在容器内 /data/portfolio.db，请定期导出 JSON 备份。</span>
         </footer>
     </main>
+    </template>
 
     <!-- 股票对话框 -->
     <el-dialog :title="stockEditingId ? '编辑股票' : '添加股票'" :visible.sync="stockDialogVisible"
