@@ -65,6 +65,18 @@
         return text === '' ? null : text;
     }
 
+    /* 按日期字段倒序比较（日期为 YYYY-MM-DD 字符串，可直接比较），同日按 id 倒序 */
+    function byDateDesc(field) {
+        return function (a, b) {
+            var left = emptyToNull(a[field]) || '';
+            var right = emptyToNull(b[field]) || '';
+            if (left !== right) {
+                return left < right ? 1 : -1;
+            }
+            return (b.id || 0) - (a.id || 0);
+        };
+    }
+
     function todayString() {
         var now = new Date();
         var month = now.getMonth() + 1;
@@ -97,7 +109,11 @@
                 summary: [],
                 trades: [],
                 dividends: [],
-                activeTab: 'holdings',
+                /* 视图层级：holdings=持仓列表，stock=单股明细（下钻），ledger=全部流水 */
+                view: 'holdings',
+                activeStockId: null,
+                detailTab: 'trades',
+                ledgerTab: 'trades',
                 tagFilter: [],
                 markets: ['A股', '港股', '美股', '基金', '可转债', '其他'],
 
@@ -211,6 +227,32 @@
                         return tags.indexOf(tag) >= 0;
                     });
                 });
+            },
+            /* 当前下钻的股票；股票被删除或数据未加载时为 null */
+            activeStock: function () {
+                if (this.activeStockId === null || this.activeStockId === undefined) {
+                    return null;
+                }
+                return this.stockById(this.activeStockId);
+            },
+            /* 下钻用的该股流水，按日期倒序（同日按 id 倒序） */
+            activeStockTrades: function () {
+                var id = this.activeStockId;
+                if (id === null || id === undefined) {
+                    return [];
+                }
+                return this.trades.filter(function (trade) {
+                    return trade.stockId === id;
+                }).sort(byDateDesc('tradeDate'));
+            },
+            activeStockDividends: function () {
+                var id = this.activeStockId;
+                if (id === null || id === undefined) {
+                    return [];
+                }
+                return this.dividends.filter(function (dividend) {
+                    return dividend.stockId === id;
+                }).sort(byDateDesc('payDate'));
             }
         },
         created: function () {
@@ -221,6 +263,51 @@
             this.checkAuth();
         },
         methods: {
+            /* ---------- 视图导航 ---------- */
+            /* 从持仓行下钻到单股明细 */
+            openStockDetail: function (row) {
+                if (!row) {
+                    return;
+                }
+                this.activeStockId = row.id;
+                this.detailTab = 'trades';
+                this.view = 'stock';
+                this.scrollTop();
+            },
+            openStockDetailById: function (stockId) {
+                var stock = this.stockById(stockId);
+                if (!stock) {
+                    this.$message.warning('该股票已删除，无法查看明细');
+                    return;
+                }
+                this.openStockDetail(stock);
+            },
+            backToHoldings: function () {
+                this.view = 'holdings';
+                this.activeStockId = null;
+                this.scrollTop();
+            },
+            openLedger: function (tab) {
+                this.ledgerTab = tab === 'dividends' ? 'dividends' : 'trades';
+                this.view = 'ledger';
+                this.scrollTop();
+            },
+            scrollTop: function () {
+                if (window.scrollTo) {
+                    window.scrollTo(0, 0);
+                }
+            },
+            /* 数据刷新后，若当前下钻的股票已不存在则退回持仓列表 */
+            syncView: function () {
+                if (this.view === 'stock' && !this.activeStock) {
+                    this.view = 'holdings';
+                    this.activeStockId = null;
+                }
+                if (this.view === 'holdings') {
+                    this.activeStockId = null;
+                }
+            },
+
             /* ---------- 账户 ---------- */
             checkAuth: function () {
                 var self = this;
@@ -246,6 +333,8 @@
                 this.summary = [];
                 this.trades = [];
                 this.dividends = [];
+                this.view = 'holdings';
+                this.activeStockId = null;
             },
             submitAuth: function () {
                 var self = this;
@@ -289,6 +378,7 @@
                     self.summary = data.summary || [];
                     self.trades = data.trades || [];
                     self.dividends = data.dividends || [];
+                    self.syncView();
                 }).catch(function (error) {
                     self.$message.error('加载失败：' + error.message);
                 }).then(function () {
@@ -628,6 +718,10 @@
                     return request('/api/stocks/' + row.id, { method: 'DELETE' });
                 }).then(function () {
                     self.$message.success('已删除');
+                    if (self.activeStockId === row.id) {
+                        self.view = 'holdings';
+                        self.activeStockId = null;
+                    }
                     self.load();
                 }).catch(function (error) {
                     if (error !== 'cancel' && error !== 'close') {
