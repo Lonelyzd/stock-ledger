@@ -1,0 +1,32 @@
+package com.lonelyzd.stockledger.dto;
+
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
+import java.math.BigDecimal;
+
+public record StockRequest(
+        @NotBlank(message = "股票代码不能为空")
+        @Size(max = 32, message = "股票代码过长")
+        String code,
+
+        @NotBlank(message = "股票名称不能为空")
+        @Size(max = 64, message = "股票名称过长")
+        String name,
+
+        @Size(max = 16, message = "市场字段过长")
+        String market,
+
+        @Size(max = 8, message = "币种字段过长")
+        String currency,
+
+        @DecimalMin(value = "0", message = "现价不能为负")
+        BigDecimal currentPrice,
+
+        @Size(max = 10, message = "价格日期格式应为 YYYY-MM-DD")
+        String priceDate,
+
+        @Size(max = 500, message = "备注过长")
+        String note) {
+}

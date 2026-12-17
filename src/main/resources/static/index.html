@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stock Ledger · 持仓账本</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f172a'/%3E%3Ctext x='16' y='22' font-size='13' font-family='Arial' fill='%2338bdf8' text-anchor='middle'%3ESL%3C/text%3E%3C/svg%3E">
+    <link rel="stylesheet" href="/vendor/element-ui/index.css">
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app" v-cloak>
+    <header class="topbar">
+        <div class="brand">
+            <div class="logo">SL</div>
+            <div class="brand-text">
+                <h1>Stock Ledger</h1>
+                <p>自托管持仓账本 · 数据只存在本机</p>
+            </div>
+        </div>
+        <div class="topbar-actions">
+            <el-button size="small" icon="el-icon-refresh" :loading="loading" @click="load">刷新</el-button>
+            <el-button size="small" icon="el-icon-upload2" @click="triggerImport">导入备份</el-button>
+            <el-dropdown size="small" @command="exportData">
+                <el-button size="small" icon="el-icon-download">
+                    导出<i class="el-icon-arrow-down el-icon--right"></i>
+                </el-button>
+                <el-dropdown-menu slot="dropdown">
+                    <el-dropdown-item command="json">JSON 备份（可回导）</el-dropdown-item>
+                    <el-dropdown-item command="trades">交易记录 CSV</el-dropdown-item>
+                    <el-dropdown-item command="dividends">分红记录 CSV</el-dropdown-item>
+                </el-dropdown-menu>
+            </el-dropdown>
+            <input ref="fileInput" class="hidden-input" type="file" accept="application/json,.json"
+                   @change="onImportFile">
+        </div>
+    </header>
+
+    <main class="page">
+        <section class="summary-row">
+            <el-card v-for="item in summary" :key="item.currency" shadow="never" class="summary-card">
+                <div class="summary-head">
+                    <span class="summary-currency">{{ item.currency }}</span>
+                    <span class="muted">{{ item.positionCount }} 只持仓 / {{ item.stockCount }} 只股票</span>
+                </div>
+                <div class="summary-main">
+                    <div class="metric">
+                        <span class="metric-label">总市值</span>
+                        <span class="metric-value">{{ money(item.marketValue) }}</span>
+                    </div>
+                    <div class="metric">
+                        <span class="metric-label">持仓成本</span>
+                        <span class="metric-value">{{ money(item.costAmount) }}</span>
+                    </div>
+                    <div class="metric">
+                        <span class="metric-label">累计盈亏</span>
+                        <span class="metric-value" :class="pnlClass(item.totalPnl)">{{ signed(item.totalPnl) }}</span>
+                    </div>
+                    <div class="metric">
+                        <span class="metric-label">收益率</span>
+                        <span class="metric-value" :class="pnlClass(item.returnRate)">{{ pct(item.returnRate) }}</span>
+                    </div>
+                </div>
+                <div class="summary-sub">
+                    <span>浮动 <b :class="pnlClass(item.unrealizedPnl)">{{ signed(item.unrealizedPnl) }}</b></span>
+                    <span>已实现 <b :class="pnlClass(item.realizedPnl)">{{ signed(item.realizedPnl) }}</b></span>
+                    <span>分红净额 <b class="pos">{{ money(item.dividendNet) }}</b></span>
+                    <el-tag v-if="item.priceMissingCount" size="mini" type="warning" disable-transitions>
+                        {{ item.priceMissingCount }} 只未填现价
+                    </el-tag>
+                </div>
+            </el-card>
+
+            <el-card v-if="!loading && !summary.length" shadow="never" class="summary-card empty-card">
+                <p class="muted">还没有数据，先添加一只股票开始记账。</p>
+                <el-button type="primary" size="small" icon="el-icon-plus" @click="openStockDialog()">添加股票</el-button>
+            </el-card>
+        </section>
+
+        <el-card shadow="never" class="content-card">
+            <el-tabs v-model="activeTab">
+                <el-tab-pane name="holdings">
+                    <span slot="label">持仓<span class="tab-count">{{ stocks.length }}</span></span>
+                    <div class="toolbar">
+                        <el-button type="primary" size="small" icon="el-icon-plus" @click="openStockDialog()">添加股票</el-button>
+                        <el-button size="small" icon="el-icon-plus" @click="openTradeDialog()">记一笔交易</el-button>
+                        <span class="muted toolbar-tip">现价可直接在表格中修改；未填现价时，市值按持仓成本计算。</span>
+                    </div>
+                    <el-table :data="stocks" v-loading="loading" size="small" border stripe
+                              empty-text="暂无股票，点击「添加股票」开始" class="data-table">
+                        <el-table-column label="股票" min-width="200" fixed="left">
+                            <template slot-scope="scope">
+                                <div class="stock-cell">
+                                    <span class="stock-name">{{ scope.row.name }}</span>
+                                    <span class="stock-code">{{ scope.row.code }}</span>
+                                    <el-tag size="mini" type="info" disable-transitions>{{ scope.row.market }}</el-tag>
+                                    <el-tag size="mini" type="success" disable-transitions v-if="!scope.row.hasOpenPosition">已清仓</el-tag>
+                                </div>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="现价" width="120" align="right">
+                            <template slot-scope="scope">
+                                <el-input v-model="scope.row.currentPrice" size="mini" class="price-input"
+                                          :disabled="!scope.row.hasOpenPosition"
+                                          @change="savePrice(scope.row)" placeholder="未填"></el-input>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="持仓" width="100" align="right">
+                            <template slot-scope="scope">
+                                <span>{{ scope.row.quantity ? money(scope.row.quantity, 0) : '—' }}</span>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="平均成本" width="110" align="right">
+                            <template slot-scope="scope">{{ money(scope.row.avgCost, 4) }}</template>
+                        </el-table-column>
+                        <el-table-column label="持仓成本" width="130" align="right">
+                            <template slot-scope="scope">{{ money(scope.row.costAmount) }}</template>
+                        </el-table-column>
+                        <el-table-column label="市值" width="130" align="right">
+                            <template slot-scope="scope">
+                                <span>{{ money(scope.row.marketValue) }}</span>
+                                <i v-if="scope.row.priceMissing" class="el-icon-warning-outline price-warn" title="未填现价，按成本计"></i>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="浮动盈亏" width="130" align="right">
+                            <template slot-scope="scope">
+                                <span :class="pnlClass(scope.row.unrealizedPnl)">{{ signed(scope.row.unrealizedPnl) }}</span>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="已实现" width="120" align="right">
+                            <template slot-scope="scope">
+                                <span :class="pnlClass(scope.row.realizedPnl)">{{ signed(scope.row.realizedPnl) }}</span>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="分红净额" width="120" align="right">
+                            <template slot-scope="scope">
+                                <span class="pos">{{ money(scope.row.dividendNet) }}</span>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="累计盈亏" width="130" align="right">
+                            <template slot-scope="scope">
+                                <span class="strong" :class="pnlClass(scope.row.totalPnl)">{{ signed(scope.row.totalPnl) }}</span>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="收益率" width="100" align="right">
+                            <template slot-scope="scope">
+                                <span :class="pnlClass(scope.row.returnRate)">{{ pct(scope.row.returnRate) }}</span>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="操作" width="190" fixed="right" align="center">
+                            <template slot-scope="scope">
+                                <el-button type="text" size="mini" @click="openTradeDialog(null, scope.row.id, 'buy')">买入</el-button>
+                                <el-button type="text" size="mini" @click="openTradeDialog(null, scope.row.id, 'sell')">卖出</el-button>
+                                <el-dropdown trigger="click" @command="onStockCommand($event, scope.row)">
+                                    <el-button type="text" size="mini">更多<i class="el-icon-arrow-down"></i></el-button>
+                                    <el-dropdown-menu slot="dropdown">
+                                        <el-dropdown-item command="edit">编辑股票</el-dropdown-item>
+                                        <el-dropdown-item command="dividend">记分红</el-dropdown-item>
+                                        <el-dropdown-item command="delete" divided>删除股票</el-dropdown-item>
+                                    </el-dropdown-menu>
+                                </el-dropdown>
+                            </template>
+                        </el-table-column>
+                    </el-table>
+                </el-tab-pane>
+
+                <el-tab-pane name="trades">
+                    <span slot="label">交易记录<span class="tab-count">{{ trades.length }}</span></span>
+                    <div class="toolbar">
+                        <el-button type="primary" size="small" icon="el-icon-plus" @click="openTradeDialog()">记一笔交易</el-button>
+                        <span class="muted toolbar-tip">成本按移动加权平均法计算，卖出时同步结转已实现盈亏。</span>
+                    </div>
+                    <el-table :data="trades" v-loading="loading" size="small" border stripe
+                              empty-text="暂无交易记录" class="data-table">
+                        <el-table-column label="股票" min-width="190">
+                            <template slot-scope="scope">
+                                <span class="stock-name">{{ stockLabel(scope.row.stockId) }}</span>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="方向" width="80" align="center">
+                            <template slot-scope="scope">
+                                <el-tag size="mini" :type="scope.row.side === 'buy' ? 'danger' : 'success'" disable-transitions>
+                                    {{ scope.row.side === 'buy' ? '买入' : '卖出' }}
+                                </el-tag>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="成交日期" width="110" prop="tradeDate"></el-table-column>
+                        <el-table-column label="成交价" width="100" align="right">
+                            <template slot-scope="scope">{{ money(scope.row.price, 4) }}</template>
+                        </el-table-column>
+                        <el-table-column label="数量" width="100" align="right">
+                            <template slot-scope="scope">{{ money(scope.row.quantity, 0) }}</template>
+                        </el-table-column>
+                        <el-table-column label="成交额" width="130" align="right">
+                            <template slot-scope="scope">{{ money(tradeAmount(scope.row)) }}</template>
+                        </el-table-column>
+                        <el-table-column label="费用" width="100" align="right">
+                            <template slot-scope="scope">{{ money(tradeFee(scope.row)) }}</template>
+                        </el-table-column>
+                        <el-table-column label="备注" min-width="150" prop="note" show-overflow-tooltip></el-table-column>
+                        <el-table-column label="操作" width="120" fixed="right" align="center">
+                            <template slot-scope="scope">
+                                <el-button type="text" size="mini" @click="openTradeDialog(scope.row)">编辑</el-button>
+                                <el-button type="text" size="mini" class="danger-text" @click="removeTrade(scope.row)">删除</el-button>
+                            </template>
+                        </el-table-column>
+                    </el-table>
+                </el-tab-pane>
+
+                <el-tab-pane name="dividends">
+                    <span slot="label">分红记录<span class="tab-count">{{ dividends.length }}</span></span>
+                    <div class="toolbar">
+                        <el-button type="primary" size="small" icon="el-icon-plus" @click="openDividendDialog()">登记分红</el-button>
+                        <span class="muted toolbar-tip">按「每股分红 × 股数 − 扣税」计入累计盈亏。</span>
+                    </div>
+                    <el-table :data="dividends" v-loading="loading" size="small" border stripe
+                              empty-text="暂无分红记录" class="data-table">
+                        <el-table-column label="股票" min-width="190">
+                            <template slot-scope="scope">
+                                <span class="stock-name">{{ stockLabel(scope.row.stockId) }}</span>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="除权除息日" width="120" prop="exDate"></el-table-column>
+                        <el-table-column label="到账日期" width="110" prop="payDate"></el-table-column>
+                        <el-table-column label="每股分红" width="100" align="right">
+                            <template slot-scope="scope">{{ money(scope.row.perShare, 4) }}</template>
+                        </el-table-column>
+                        <el-table-column label="股数" width="100" align="right">
+                            <template slot-scope="scope">{{ money(scope.row.quantity, 0) }}</template>
+                        </el-table-column>
+                        <el-table-column label="税前金额" width="120" align="right">
+                            <template slot-scope="scope">{{ money(dividendGross(scope.row)) }}</template>
+                        </el-table-column>
+                        <el-table-column label="扣税" width="100" align="right">
+                            <template slot-scope="scope">{{ money(scope.row.tax) }}</template>
+                        </el-table-column>
+                        <el-table-column label="税后金额" width="120" align="right">
+                            <template slot-scope="scope">
+                                <span class="pos">{{ money(dividendNet(scope.row)) }}</span>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="备注" min-width="150" prop="note" show-overflow-tooltip></el-table-column>
+                        <el-table-column label="操作" width="120" fixed="right" align="center">
+                            <template slot-scope="scope">
+                                <el-button type="text" size="mini" @click="openDividendDialog(scope.row)">编辑</el-button>
+                                <el-button type="text" size="mini" class="danger-text" @click="removeDividend(scope.row)">删除</el-button>
+                            </template>
+                        </el-table-column>
+                    </el-table>
+                </el-tab-pane>
+            </el-tabs>
+        </el-card>
+
+        <footer class="page-footer">
+            <span>Stock Ledger · Spring Boot + Element UI + SQLite</span>
+            <span class="muted">数据保存在容器内 /data/portfolio.db，请定期导出 JSON 备份。</span>
+        </footer>
+    </main>
+
+    <!-- 股票对话框 -->
+    <el-dialog :title="stockEditingId ? '编辑股票' : '添加股票'" :visible.sync="stockDialogVisible"
+               width="480px" :close-on-click-modal="false">
+        <el-form ref="stockForm" :model="stockForm" :rules="stockRules" label-width="90px" size="small">
+            <el-form-item label="代码" prop="code">
+                <el-input v-model.trim="stockForm.code" placeholder="如 600519" maxlength="32"></el-input>
+            </el-form-item>
+            <el-form-item label="名称" prop="name">
+                <el-input v-model.trim="stockForm.name" placeholder="如 贵州茅台" maxlength="64"></el-input>
+            </el-form-item>
+            <el-form-item label="市场">
+                <el-select v-model="stockForm.market" style="width: 100%">
+                    <el-option v-for="m in markets" :key="m" :label="m" :value="m"></el-option>
+                </el-select>
+            </el-form-item>
+            <el-form-item label="币种">
+                <el-select v-model="stockForm.currency" style="width: 100%">
+                    <el-option label="CNY 人民币" value="CNY"></el-option>
+                    <el-option label="HKD 港币" value="HKD"></el-option>
+                    <el-option label="USD 美元" value="USD"></el-option>
+                </el-select>
+            </el-form-item>
+            <el-form-item label="当前价">
+                <el-input-number v-model="stockForm.currentPrice" :min="0" :precision="4"
+                                 :controls="false" placeholder="可不填" style="width: 100%"></el-input-number>
+            </el-form-item>
+            <el-form-item label="价格日期">
+                <el-date-picker v-model="stockForm.priceDate" type="date" value-format="yyyy-MM-dd"
+                                placeholder="默认今天" style="width: 100%"></el-date-picker>
+            </el-form-item>
+            <el-form-item label="备注">
+                <el-input v-model="stockForm.note" type="textarea" :rows="2" maxlength="500" show-word-limit></el-input>
+            </el-form-item>
+        </el-form>
+        <span slot="footer">
+            <el-button size="small" @click="stockDialogVisible = false">取消</el-button>
+            <el-button size="small" type="primary" :loading="saving" @click="submitStock">保存</el-button>
+        </span>
+    </el-dialog>
+
+    <!-- 交易对话框 -->
+    <el-dialog :title="tradeEditingId ? '编辑交易' : '记一笔交易'" :visible.sync="tradeDialogVisible"
+               width="500px" :close-on-click-modal="false">
+        <el-form ref="tradeForm" :model="tradeForm" :rules="tradeRules" label-width="90px" size="small">
+            <el-form-item label="股票" prop="stockId">
+                <el-select v-model="tradeForm.stockId" filterable placeholder="选择股票" style="width: 100%">
+                    <el-option v-for="s in stocks" :key="s.id" :label="s.name + '（' + s.code + '）'" :value="s.id"></el-option>
+                </el-select>
+            </el-form-item>
+            <el-form-item label="方向" prop="side">
+                <el-radio-group v-model="tradeForm.side">
+                    <el-radio-button label="buy">买入</el-radio-button>
+                    <el-radio-button label="sell">卖出</el-radio-button>
+                </el-radio-group>
+            </el-form-item>
+            <el-form-item label="成交日期" prop="tradeDate">
+                <el-date-picker v-model="tradeForm.tradeDate" type="date" value-format="yyyy-MM-dd"
+                                style="width: 100%"></el-date-picker>
+            </el-form-item>
+            <el-form-item label="成交价" prop="price">
+                <el-input-number v-model="tradeForm.price" :min="0" :precision="4" :controls="false"
+                                 style="width: 100%"></el-input-number>
+            </el-form-item>
+            <el-form-item label="数量" prop="quantity">
+                <el-input-number v-model="tradeForm.quantity" :min="1" :precision="0" :controls="false"
+                                 style="width: 100%"></el-input-number>
+            </el-form-item>
+            <el-form-item label="佣金">
+                <el-input-number v-model="tradeForm.commission" :min="0" :precision="2" :controls="false"
+                                 style="width: 100%"></el-input-number>
+            </el-form-item>
+            <el-form-item label="印花税">
+                <el-input-number v-model="tradeForm.stampTax" :min="0" :precision="2" :controls="false"
+                                 style="width: 100%"></el-input-number>
+            </el-form-item>
+            <el-form-item label="其他费用">
+                <el-input-number v-model="tradeForm.otherFee" :min="0" :precision="2" :controls="false"
+                                 style="width: 100%"></el-input-number>
+            </el-form-item>
+            <el-form-item label="备注">
+                <el-input v-model="tradeForm.note" type="textarea" :rows="2" maxlength="500" show-word-limit></el-input>
+            </el-form-item>
+        </el-form>
+        <span slot="footer">
+            <el-button size="small" @click="tradeDialogVisible = false">取消</el-button>
+            <el-button size="small" type="primary" :loading="saving" @click="submitTrade">保存</el-button>
+        </span>
+    </el-dialog>
+
+    <!-- 分红对话框 -->
+    <el-dialog :title="dividendEditingId ? '编辑分红' : '登记分红'" :visible.sync="dividendDialogVisible"
+               width="480px" :close-on-click-modal="false">
+        <el-form ref="dividendForm" :model="dividendForm" :rules="dividendRules" label-width="100px" size="small">
+            <el-form-item label="股票" prop="stockId">
+                <el-select v-model="dividendForm.stockId" filterable placeholder="选择股票" style="width: 100%"
+                           @change="onDividendStockChange">
+                    <el-option v-for="s in stocks" :key="s.id" :label="s.name + '（' + s.code + '）'" :value="s.id"></el-option>
+                </el-select>
+            </el-form-item>
+            <el-form-item label="除权除息日">
+                <el-date-picker v-model="dividendForm.exDate" type="date" value-format="yyyy-MM-dd"
+                                placeholder="可不填" style="width: 100%"></el-date-picker>
+            </el-form-item>
+            <el-form-item label="到账日期" prop="payDate">
+                <el-date-picker v-model="dividendForm.payDate" type="date" value-format="yyyy-MM-dd"
+                                style="width: 100%"></el-date-picker>
+            </el-form-item>
+            <el-form-item label="每股分红" prop="perShare">
+                <el-input-number v-model="dividendForm.perShare" :min="0" :precision="4" :controls="false"
+                                 style="width: 100%"></el-input-number>
+            </el-form-item>
+            <el-form-item label="股数" prop="quantity">
+                <el-input-number v-model="dividendForm.quantity" :min="1" :precision="0" :controls="false"
+                                 style="width: 100%"></el-input-number>
+            </el-form-item>
+            <el-form-item label="扣税金额">
+                <el-input-number v-model="dividendForm.tax" :min="0" :precision="2" :controls="false"
+                                 style="width: 100%"></el-input-number>
+            </el-form-item>
+            <el-form-item label="备注">
+                <el-input v-model="dividendForm.note" type="textarea" :rows="2" maxlength="500" show-word-limit></el-input>
+            </el-form-item>
+        </el-form>
+        <span slot="footer">
+            <el-button size="small" @click="dividendDialogVisible = false">取消</el-button>
+            <el-button size="small" type="primary" :loading="saving" @click="submitDividend">保存</el-button>
+        </span>
+    </el-dialog>
+</div>
+
+<script src="/vendor/vue.min.js"></script>
+<script src="/vendor/element-ui/index.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

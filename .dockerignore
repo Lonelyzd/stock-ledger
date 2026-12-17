@@ -1,0 +1,8 @@
+target
+data
+.git
+.gitignore
+.idea
+.vscode
+*.iml
+*.db

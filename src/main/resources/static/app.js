@@ -1,0 +1,547 @@
+(function () {
+    'use strict';
+
+    // Element UI 的 UMD 包通常会自动安装，这里兜底一次，避免加载顺序问题
+    if (window.Vue && window.ELEMENT && !window.Vue.prototype.$ELEMENT) {
+        window.Vue.use(window.ELEMENT);
+    }
+
+    function request(url, options) {
+        var config = { method: (options && options.method) || 'GET', headers: {} };
+        if (options && options.body !== undefined && options.body !== null) {
+            config.headers['Content-Type'] = 'application/json';
+            config.body = JSON.stringify(options.body);
+        }
+        return fetch(url, config).then(function (response) {
+            var contentType = response.headers.get('content-type') || '';
+            var parsed = contentType.indexOf('application/json') >= 0
+                ? response.json()
+                : response.text();
+            return parsed.then(function (data) {
+                if (!response.ok) {
+                    var message = data && data.error ? data.error : '请求失败（HTTP ' + response.status + '）';
+                    throw new Error(message);
+                }
+                return data;
+            });
+        });
+    }
+
+    function optionalNumber(value) {
+        if (value === null || value === undefined || value === '') {
+            return null;
+        }
+        var number = Number(value);
+        return isNaN(number) ? null : number;
+    }
+
+    function toNumber(value) {
+        if (value === null || value === undefined || value === '') {
+            return null;
+        }
+        var number = Number(value);
+        return isNaN(number) ? null : number;
+    }
+
+    function emptyToNull(value) {
+        if (value === null || value === undefined) {
+            return null;
+        }
+        var text = String(value).trim();
+        return text === '' ? null : text;
+    }
+
+    function todayString() {
+        var now = new Date();
+        var month = now.getMonth() + 1;
+        var day = now.getDate();
+        return now.getFullYear() + '-' + (month < 10 ? '0' + month : month) + '-' + (day < 10 ? '0' + day : day);
+    }
+
+    new Vue({
+        el: '#app',
+        data: function () {
+            return {
+                loading: false,
+                saving: false,
+                stocks: [],
+                summary: [],
+                trades: [],
+                dividends: [],
+                activeTab: 'holdings',
+                markets: ['A股', '港股', '美股', '基金', '可转债', '其他'],
+
+                stockDialogVisible: false,
+                stockEditingId: null,
+                stockForm: {
+                    code: '',
+                    name: '',
+                    market: 'A股',
+                    currency: 'CNY',
+                    currentPrice: null,
+                    priceDate: null,
+                    note: ''
+                },
+                stockRules: {
+                    code: [{ required: true, message: '请填写股票代码', trigger: 'blur' }],
+                    name: [{ required: true, message: '请填写股票名称', trigger: 'blur' }]
+                },
+
+                tradeDialogVisible: false,
+                tradeEditingId: null,
+                tradeForm: {
+                    stockId: null,
+                    side: 'buy',
+                    tradeDate: todayString(),
+                    price: null,
+                    quantity: null,
+                    commission: 0,
+                    stampTax: 0,
+                    otherFee: 0,
+                    note: ''
+                },
+                tradeRules: {
+                    stockId: [{ required: true, message: '请选择股票', trigger: 'change' }],
+                    side: [{ required: true, message: '请选择方向', trigger: 'change' }],
+                    tradeDate: [{ required: true, message: '请选择成交日期', trigger: 'change' }],
+                    price: [{ required: true, message: '请填写成交价', trigger: 'blur' }],
+                    quantity: [{ required: true, message: '请填写数量', trigger: 'blur' }]
+                },
+
+                dividendDialogVisible: false,
+                dividendEditingId: null,
+                dividendForm: {
+                    stockId: null,
+                    exDate: null,
+                    payDate: todayString(),
+                    perShare: null,
+                    quantity: null,
+                    tax: 0,
+                    note: ''
+                },
+                dividendRules: {
+                    stockId: [{ required: true, message: '请选择股票', trigger: 'change' }],
+                    payDate: [{ required: true, message: '请选择到账日期', trigger: 'change' }],
+                    perShare: [{ required: true, message: '请填写每股分红', trigger: 'blur' }],
+                    quantity: [{ required: true, message: '请填写股数', trigger: 'blur' }]
+                }
+            };
+        },
+        computed: {
+            hasStocks: function () {
+                return this.stocks.length > 0;
+            }
+        },
+        created: function () {
+            this.load();
+        },
+        methods: {
+            load: function () {
+                var self = this;
+                self.loading = true;
+                request('/api/portfolio').then(function (data) {
+                    self.stocks = data.stocks || [];
+                    self.summary = data.summary || [];
+                    self.trades = data.trades || [];
+                    self.dividends = data.dividends || [];
+                }).catch(function (error) {
+                    self.$message.error('加载失败：' + error.message);
+                }).then(function () {
+                    self.loading = false;
+                });
+            },
+
+            /* ---------- 格式化 ---------- */
+            toNumber: function (value) {
+                return toNumber(value);
+            },
+            money: function (value, digits) {
+                var number = toNumber(value);
+                if (number === null) {
+                    return '—';
+                }
+                var fixed = digits === undefined ? 2 : digits;
+                return number.toLocaleString('zh-CN', {
+                    minimumFractionDigits: fixed,
+                    maximumFractionDigits: fixed
+                });
+            },
+            signed: function (value) {
+                var number = toNumber(value);
+                if (number === null) {
+                    return '—';
+                }
+                var text = Math.abs(number).toLocaleString('zh-CN', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2
+                });
+                if (number > 0) {
+                    return '+' + text;
+                }
+                if (number < 0) {
+                    return '-' + text;
+                }
+                return text;
+            },
+            pct: function (value) {
+                var number = toNumber(value);
+                if (number === null) {
+                    return '—';
+                }
+                var result = (number * 100).toFixed(2) + '%';
+                return number > 0 ? '+' + result : result;
+            },
+            pnlClass: function (value) {
+                var number = toNumber(value);
+                if (number === null || number === 0) {
+                    return 'neutral';
+                }
+                return number > 0 ? 'pos' : 'neg';
+            },
+
+            stockById: function (id) {
+                var found = this.stocks.filter(function (item) {
+                    return item.id === id;
+                });
+                return found.length ? found[0] : null;
+            },
+            stockLabel: function (id) {
+                var stock = this.stockById(id);
+                return stock ? stock.name + '（' + stock.code + '）' : '已删除的股票';
+            },
+            tradeAmount: function (trade) {
+                var price = toNumber(trade.price);
+                var quantity = toNumber(trade.quantity);
+                if (price === null || quantity === null) {
+                    return null;
+                }
+                return price * quantity;
+            },
+            tradeFee: function (trade) {
+                return (toNumber(trade.commission) || 0) + (toNumber(trade.stampTax) || 0) + (toNumber(trade.otherFee) || 0);
+            },
+            dividendGross: function (dividend) {
+                var perShare = toNumber(dividend.perShare);
+                var quantity = toNumber(dividend.quantity);
+                if (perShare === null || quantity === null) {
+                    return null;
+                }
+                return perShare * quantity;
+            },
+            dividendNet: function (dividend) {
+                var gross = this.dividendGross(dividend);
+                if (gross === null) {
+                    return null;
+                }
+                return gross - (toNumber(dividend.tax) || 0);
+            },
+
+            /* ---------- 现价 ---------- */
+            savePrice: function (row) {
+                var self = this;
+                var price = optionalNumber(row.currentPrice);
+                if (price !== null && price < 0) {
+                    self.$message.warning('现价不能为负数');
+                    self.load();
+                    return;
+                }
+                request('/api/stocks/' + row.id + '/price', {
+                    method: 'PATCH',
+                    body: { price: price }
+                }).then(function () {
+                    self.$message.success('现价已更新');
+                    self.load();
+                }).catch(function (error) {
+                    self.$message.error('保存失败：' + error.message);
+                    self.load();
+                });
+            },
+
+            /* ---------- 股票 ---------- */
+            openStockDialog: function (row) {
+                var self = this;
+                self.stockEditingId = row ? row.id : null;
+                self.stockForm = {
+                    code: row ? row.code : '',
+                    name: row ? row.name : '',
+                    market: row ? row.market : 'A股',
+                    currency: row ? row.currency : 'CNY',
+                    currentPrice: row ? toNumber(row.currentPrice) : null,
+                    priceDate: row ? row.priceDate : null,
+                    note: row ? (row.note || '') : ''
+                };
+                self.stockDialogVisible = true;
+                self.$nextTick(function () {
+                    if (self.$refs.stockForm) {
+                        self.$refs.stockForm.clearValidate();
+                    }
+                });
+            },
+            submitStock: function () {
+                var self = this;
+                self.$refs.stockForm.validate(function (valid) {
+                    if (!valid) {
+                        return;
+                    }
+                    var payload = {
+                        code: self.stockForm.code,
+                        name: self.stockForm.name,
+                        market: self.stockForm.market,
+                        currency: self.stockForm.currency,
+                        currentPrice: optionalNumber(self.stockForm.currentPrice),
+                        priceDate: emptyToNull(self.stockForm.priceDate),
+                        note: emptyToNull(self.stockForm.note)
+                    };
+                    self.saving = true;
+                    var promise = self.stockEditingId
+                        ? request('/api/stocks/' + self.stockEditingId, { method: 'PUT', body: payload })
+                        : request('/api/stocks', { method: 'POST', body: payload });
+                    promise.then(function () {
+                        self.$message.success('已保存');
+                        self.stockDialogVisible = false;
+                        self.load();
+                    }).catch(function (error) {
+                        self.$message.error('保存失败：' + error.message);
+                    }).then(function () {
+                        self.saving = false;
+                    });
+                });
+            },
+            onStockCommand: function (command, row) {
+                if (command === 'edit') {
+                    this.openStockDialog(row);
+                } else if (command === 'dividend') {
+                    this.openDividendDialog(null, row);
+                } else if (command === 'delete') {
+                    this.removeStock(row);
+                }
+            },
+            removeStock: function (row) {
+                var self = this;
+                self.$confirm(
+                    '删除「' + row.name + '」会同时删除其全部交易与分红记录，且无法恢复。建议先导出 JSON 备份。',
+                    '确认删除',
+                    {
+                        type: 'warning',
+                        confirmButtonText: '仍要删除',
+                        confirmButtonClass: 'el-button--danger'
+                    }
+                ).then(function () {
+                    return request('/api/stocks/' + row.id, { method: 'DELETE' });
+                }).then(function () {
+                    self.$message.success('已删除');
+                    self.load();
+                }).catch(function (error) {
+                    if (error !== 'cancel' && error !== 'close') {
+                        self.$message.error('删除失败：' + (error.message || error));
+                    }
+                });
+            },
+
+            /* ---------- 交易 ---------- */
+            openTradeDialog: function (row, stockId, side) {
+                var self = this;
+                self.tradeEditingId = row ? row.id : null;
+                self.tradeForm = {
+                    stockId: row ? row.stockId : (stockId || null),
+                    side: row ? row.side : (side || 'buy'),
+                    tradeDate: row ? row.tradeDate : todayString(),
+                    price: row ? toNumber(row.price) : null,
+                    quantity: row ? row.quantity : null,
+                    commission: row ? (toNumber(row.commission) || 0) : 0,
+                    stampTax: row ? (toNumber(row.stampTax) || 0) : 0,
+                    otherFee: row ? (toNumber(row.otherFee) || 0) : 0,
+                    note: row ? (row.note || '') : ''
+                };
+                self.tradeDialogVisible = true;
+                self.$nextTick(function () {
+                    if (self.$refs.tradeForm) {
+                        self.$refs.tradeForm.clearValidate();
+                    }
+                });
+            },
+            submitTrade: function () {
+                var self = this;
+                self.$refs.tradeForm.validate(function (valid) {
+                    if (!valid) {
+                        return;
+                    }
+                    var payload = {
+                        stockId: self.tradeForm.stockId,
+                        side: self.tradeForm.side,
+                        tradeDate: self.tradeForm.tradeDate,
+                        price: optionalNumber(self.tradeForm.price),
+                        quantity: optionalNumber(self.tradeForm.quantity),
+                        commission: optionalNumber(self.tradeForm.commission),
+                        stampTax: optionalNumber(self.tradeForm.stampTax),
+                        otherFee: optionalNumber(self.tradeForm.otherFee),
+                        note: emptyToNull(self.tradeForm.note)
+                    };
+                    self.saving = true;
+                    var promise = self.tradeEditingId
+                        ? request('/api/trades/' + self.tradeEditingId, { method: 'PUT', body: payload })
+                        : request('/api/trades', { method: 'POST', body: payload });
+                    promise.then(function () {
+                        self.$message.success('已保存');
+                        self.tradeDialogVisible = false;
+                        self.load();
+                    }).catch(function (error) {
+                        self.$message.error('保存失败：' + error.message);
+                    }).then(function () {
+                        self.saving = false;
+                    });
+                });
+            },
+            removeTrade: function (row) {
+                var self = this;
+                self.$confirm('删除这条交易记录？', '确认删除', {
+                    type: 'warning',
+                    confirmButtonText: '删除',
+                    confirmButtonClass: 'el-button--danger'
+                }).then(function () {
+                    return request('/api/trades/' + row.id, { method: 'DELETE' });
+                }).then(function () {
+                    self.$message.success('已删除');
+                    self.load();
+                }).catch(function (error) {
+                    if (error !== 'cancel' && error !== 'close') {
+                        self.$message.error('删除失败：' + (error.message || error));
+                    }
+                });
+            },
+
+            /* ---------- 分红 ---------- */
+            openDividendDialog: function (row, presetStock) {
+                var self = this;
+                self.dividendEditingId = row ? row.id : null;
+                self.dividendForm = {
+                    stockId: row ? row.stockId : (presetStock ? presetStock.id : null),
+                    exDate: row ? row.exDate : null,
+                    payDate: row ? row.payDate : todayString(),
+                    perShare: row ? toNumber(row.perShare) : null,
+                    quantity: row ? row.quantity : (presetStock && presetStock.quantity > 0 ? presetStock.quantity : null),
+                    tax: row ? (toNumber(row.tax) || 0) : 0,
+                    note: row ? (row.note || '') : ''
+                };
+                self.dividendDialogVisible = true;
+                self.$nextTick(function () {
+                    if (self.$refs.dividendForm) {
+                        self.$refs.dividendForm.clearValidate();
+                    }
+                });
+            },
+            onDividendStockChange: function (stockId) {
+                var stock = this.stockById(stockId);
+                if (stock && stock.quantity > 0 && !this.dividendForm.quantity) {
+                    this.dividendForm.quantity = stock.quantity;
+                }
+            },
+            submitDividend: function () {
+                var self = this;
+                self.$refs.dividendForm.validate(function (valid) {
+                    if (!valid) {
+                        return;
+                    }
+                    var payload = {
+                        stockId: self.dividendForm.stockId,
+                        exDate: emptyToNull(self.dividendForm.exDate),
+                        payDate: self.dividendForm.payDate,
+                        perShare: optionalNumber(self.dividendForm.perShare),
+                        quantity: optionalNumber(self.dividendForm.quantity),
+                        tax: optionalNumber(self.dividendForm.tax),
+                        note: emptyToNull(self.dividendForm.note)
+                    };
+                    self.saving = true;
+                    var promise = self.dividendEditingId
+                        ? request('/api/dividends/' + self.dividendEditingId, { method: 'PUT', body: payload })
+                        : request('/api/dividends', { method: 'POST', body: payload });
+                    promise.then(function () {
+                        self.$message.success('已保存');
+                        self.dividendDialogVisible = false;
+                        self.load();
+                    }).catch(function (error) {
+                        self.$message.error('保存失败：' + error.message);
+                    }).then(function () {
+                        self.saving = false;
+                    });
+                });
+            },
+            removeDividend: function (row) {
+                var self = this;
+                self.$confirm('删除这条分红记录？', '确认删除', {
+                    type: 'warning',
+                    confirmButtonText: '删除',
+                    confirmButtonClass: 'el-button--danger'
+                }).then(function () {
+                    return request('/api/dividends/' + row.id, { method: 'DELETE' });
+                }).then(function () {
+                    self.$message.success('已删除');
+                    self.load();
+                }).catch(function (error) {
+                    if (error !== 'cancel' && error !== 'close') {
+                        self.$message.error('删除失败：' + (error.message || error));
+                    }
+                });
+            },
+
+            /* ---------- 导入导出 ---------- */
+            exportData: function (command) {
+                if (command === 'json') {
+                    window.open('/api/export/json', '_blank');
+                } else if (command === 'trades') {
+                    window.open('/api/export/trades.csv', '_blank');
+                } else if (command === 'dividends') {
+                    window.open('/api/export/dividends.csv', '_blank');
+                }
+            },
+            triggerImport: function () {
+                if (this.$refs.fileInput) {
+                    this.$refs.fileInput.value = '';
+                    this.$refs.fileInput.click();
+                }
+            },
+            onImportFile: function (event) {
+                var self = this;
+                var file = event.target.files && event.target.files[0];
+                if (!file) {
+                    return;
+                }
+                var reader = new FileReader();
+                reader.onload = function () {
+                    var payload;
+                    try {
+                        payload = JSON.parse(reader.result);
+                    } catch (error) {
+                        self.$message.error('JSON 解析失败，请确认文件未损坏');
+                        return;
+                    }
+                    if (!payload || (!payload.stocks && !payload.trades && !payload.dividends)) {
+                        self.$message.error('文件结构不正确：缺少 stocks / trades / dividends 字段');
+                        return;
+                    }
+                    self.$confirm(
+                        '导入会合并到现有数据：同代码、同市场的股票将复用，交易与分红会追加。确定继续？',
+                        '导入备份',
+                        { type: 'warning', confirmButtonText: '导入' }
+                    ).then(function () {
+                        return request('/api/import', { method: 'POST', body: payload });
+                    }).then(function (result) {
+                        var text = '导入完成：股票 ' + result.importedStocks +
+                            '，交易 ' + result.importedTrades +
+                            '，分红 ' + result.importedDividends;
+                        if (result.skipped) {
+                            text += '，跳过 ' + result.skipped + ' 条无效记录';
+                        }
+                        self.$message.success(text);
+                        self.load();
+                    }).catch(function (error) {
+                        if (error !== 'cancel' && error !== 'close') {
+                            self.$message.error('导入失败：' + (error.message || error));
+                        }
+                    });
+                };
+                reader.readAsText(file, 'utf-8');
+            }
+        }
+    });
+})();

@@ -1,0 +1,538 @@
+package com.lonelyzd.stockledger.service;
+
+import com.lonelyzd.stockledger.common.ApiException;
+import com.lonelyzd.stockledger.domain.Dividend;
+import com.lonelyzd.stockledger.domain.Stock;
+import com.lonelyzd.stockledger.domain.Trade;
+import com.lonelyzd.stockledger.dto.DividendRequest;
+import com.lonelyzd.stockledger.dto.ImportPayload;
+import com.lonelyzd.stockledger.dto.ImportResult;
+import com.lonelyzd.stockledger.dto.PortfolioResponse;
+import com.lonelyzd.stockledger.dto.PriceRequest;
+import com.lonelyzd.stockledger.dto.StockMetrics;
+import com.lonelyzd.stockledger.dto.StockRequest;
+import com.lonelyzd.stockledger.dto.Summary;
+import com.lonelyzd.stockledger.dto.TradeRequest;
+import com.lonelyzd.stockledger.repo.PortfolioRepository;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Collectors;
+
+@Service
+public class PortfolioService {
+
+    private static final BigDecimal ZERO = BigDecimal.ZERO;
+    private static final String SIDE_BUY = "buy";
+    private static final String SIDE_SELL = "sell";
+    private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    private final PortfolioRepository repo;
+
+    public PortfolioService(PortfolioRepository repo) {
+        this.repo = repo;
+    }
+
+    // ==================== 查询与计算 ====================
+
+    public PortfolioResponse buildPortfolio() {
+        List<Stock> stocks = repo.findAllStocks();
+        List<Trade> trades = repo.findAllTrades();
+        List<Dividend> dividends = repo.findAllDividends();
+
+        Map<Long, List<Trade>> tradesByStock = trades.stream()
+                .collect(Collectors.groupingBy(Trade::stockId));
+        Map<Long, List<Dividend>> dividendsByStock = dividends.stream()
+                .collect(Collectors.groupingBy(Dividend::stockId));
+
+        List<StockMetrics> metrics = new ArrayList<>();
+        for (Stock stock : stocks) {
+            metrics.add(compute(stock,
+                    tradesByStock.getOrDefault(stock.id(), List.of()),
+                    dividendsByStock.getOrDefault(stock.id(), List.of())));
+        }
+        return new PortfolioResponse(metrics, summarize(metrics), trades, dividends);
+    }
+
+    private StockMetrics compute(Stock stock, List<Trade> trades, List<Dividend> dividends) {
+        BigDecimal qty = ZERO;
+        BigDecimal cost = ZERO;
+        BigDecimal realized = ZERO;
+        BigDecimal buyCash = ZERO;
+        BigDecimal sellCash = ZERO;
+        BigDecimal feeTotal = ZERO;
+
+        for (Trade trade : trades) {
+            BigDecimal tradeQty = BigDecimal.valueOf(trade.quantity());
+            BigDecimal gross = trade.price().multiply(tradeQty);
+            BigDecimal fee = nz(trade.commission()).add(nz(trade.stampTax())).add(nz(trade.otherFee()));
+            feeTotal = feeTotal.add(fee);
+
+            if (SIDE_BUY.equals(trade.side())) {
+                buyCash = buyCash.add(gross).add(fee);
+                cost = cost.add(gross).add(fee);
+                qty = qty.add(tradeQty);
+            } else {
+                sellCash = sellCash.add(gross).subtract(fee);
+                BigDecimal avg = qty.signum() > 0
+                        ? cost.divide(qty, 10, RoundingMode.HALF_UP)
+                        : ZERO;
+                BigDecimal costOut = avg.multiply(tradeQty);
+                realized = realized.add(gross).subtract(fee).subtract(costOut);
+                cost = cost.subtract(costOut);
+                qty = qty.subtract(tradeQty);
+                if (qty.signum() <= 0) {
+                    qty = ZERO;
+                    cost = ZERO;
+                }
+            }
+        }
+
+        BigDecimal dividendGross = ZERO;
+        BigDecimal dividendTax = ZERO;
+        for (Dividend dividend : dividends) {
+            dividendGross = dividendGross.add(
+                    dividend.perShare().multiply(BigDecimal.valueOf(dividend.quantity())));
+            dividendTax = dividendTax.add(nz(dividend.tax()));
+        }
+        BigDecimal dividendNet = dividendGross.subtract(dividendTax);
+
+        boolean priceMissing = false;
+        BigDecimal marketValue;
+        BigDecimal unrealized;
+        if (qty.signum() > 0) {
+            if (stock.currentPrice() == null) {
+                priceMissing = true;
+                marketValue = cost;
+            } else {
+                marketValue = stock.currentPrice().multiply(qty);
+            }
+            unrealized = marketValue.subtract(cost);
+        } else {
+            marketValue = ZERO;
+            unrealized = ZERO;
+        }
+
+        BigDecimal total = realized.add(dividendNet).add(unrealized);
+        BigDecimal returnRate = buyCash.signum() > 0
+                ? total.divide(buyCash, 6, RoundingMode.HALF_UP)
+                : null;
+
+        return new StockMetrics(
+                stock.id(),
+                stock.code(),
+                stock.name(),
+                stock.market(),
+                stock.currency(),
+                money(stock.currentPrice()),
+                stock.priceDate(),
+                qty.longValue(),
+                qty.signum() > 0 ? cost.divide(qty, 4, RoundingMode.HALF_UP) : null,
+                money(cost),
+                money(marketValue),
+                priceMissing,
+                money(realized),
+                money(dividendGross),
+                money(dividendTax),
+                money(dividendNet),
+                money(unrealized),
+                money(total),
+                money(buyCash),
+                money(sellCash),
+                money(feeTotal),
+                returnRate,
+                qty.signum() > 0,
+                trades.size(),
+                dividends.size());
+    }
+
+    private List<Summary> summarize(List<StockMetrics> metrics) {
+        Map<String, Acc> accs = new LinkedHashMap<>();
+        for (StockMetrics m : metrics) {
+            Acc acc = accs.computeIfAbsent(m.currency(), c -> new Acc());
+            acc.stockCount++;
+            if (m.hasOpenPosition()) {
+                acc.positionCount++;
+            }
+            if (m.priceMissing()) {
+                acc.priceMissingCount++;
+            }
+            acc.marketValue = acc.marketValue.add(m.marketValue());
+            acc.costAmount = acc.costAmount.add(m.costAmount());
+            acc.unrealized = acc.unrealized.add(m.unrealizedPnl());
+            acc.realized = acc.realized.add(m.realizedPnl());
+            acc.dividendGross = acc.dividendGross.add(m.dividendGross());
+            acc.dividendTax = acc.dividendTax.add(m.dividendTax());
+            acc.dividendNet = acc.dividendNet.add(m.dividendNet());
+            acc.total = acc.total.add(m.totalPnl());
+            acc.buyCash = acc.buyCash.add(m.buyCash());
+            acc.sellCash = acc.sellCash.add(m.sellCash());
+            acc.feeTotal = acc.feeTotal.add(m.feeTotal());
+        }
+
+        List<Summary> result = new ArrayList<>();
+        accs.forEach((currency, acc) -> {
+            BigDecimal rate = acc.buyCash.signum() > 0
+                    ? acc.total.divide(acc.buyCash, 6, RoundingMode.HALF_UP)
+                    : null;
+            result.add(new Summary(currency, money(acc.marketValue), money(acc.costAmount),
+                    money(acc.unrealized), money(acc.realized), money(acc.dividendGross),
+                    money(acc.dividendTax), money(acc.dividendNet), money(acc.total),
+                    money(acc.buyCash), money(acc.sellCash), money(acc.feeTotal), rate,
+                    acc.positionCount, acc.stockCount, acc.priceMissingCount));
+        });
+        return result;
+    }
+
+    private static final class Acc {
+        BigDecimal marketValue = ZERO;
+        BigDecimal costAmount = ZERO;
+        BigDecimal unrealized = ZERO;
+        BigDecimal realized = ZERO;
+        BigDecimal dividendGross = ZERO;
+        BigDecimal dividendTax = ZERO;
+        BigDecimal dividendNet = ZERO;
+        BigDecimal total = ZERO;
+        BigDecimal buyCash = ZERO;
+        BigDecimal sellCash = ZERO;
+        BigDecimal feeTotal = ZERO;
+        int positionCount;
+        int stockCount;
+        int priceMissingCount;
+    }
+
+    // ==================== 股票 ====================
+
+    @Transactional
+    public long createStock(StockRequest req) {
+        String code = req.code().trim();
+        String name = req.name().trim();
+        String market = blankToDefault(req.market(), "A股");
+        String currency = blankToDefault(req.currency(), "CNY");
+
+        if (repo.findStockByCodeAndMarket(code, market).isPresent()) {
+            throw new ApiException("该股票已存在（代码 + 市场重复）");
+        }
+
+        BigDecimal price = req.currentPrice();
+        String priceDate = blankToNull(req.priceDate());
+        if (price != null && priceDate == null) {
+            priceDate = today();
+        }
+        if (price == null) {
+            priceDate = null;
+        }
+        checkDate(priceDate, "价格日期", false);
+
+        return repo.insertStock(code, name, market, currency, price, priceDate,
+                blankToNull(req.note()), now());
+    }
+
+    @Transactional
+    public void updateStock(long id, StockRequest req) {
+        Stock existing = requireStock(id);
+        String code = req.code().trim();
+        String name = req.name().trim();
+        String market = blankToDefault(req.market(), "A股");
+        String currency = blankToDefault(req.currency(), "CNY");
+
+        repo.findStockByCodeAndMarket(code, market).ifPresent(other -> {
+            if (!other.id().equals(existing.id())) {
+                throw new ApiException("该股票已存在（代码 + 市场重复）");
+            }
+        });
+
+        BigDecimal price = req.currentPrice();
+        String priceDate = blankToNull(req.priceDate());
+        if (price != null && priceDate == null) {
+            priceDate = today();
+        }
+        if (price == null) {
+            priceDate = null;
+        }
+        checkDate(priceDate, "价格日期", false);
+
+        int updated = repo.updateStock(id, code, name, market, currency, price, priceDate,
+                blankToNull(req.note()));
+        if (updated == 0) {
+            throw new ApiException(404, "股票不存在");
+        }
+    }
+
+    @Transactional
+    public void updatePrice(long id, PriceRequest req) {
+        requireStock(id);
+        String priceDate = blankToNull(req.priceDate());
+        if (req.price() != null && priceDate == null) {
+            priceDate = today();
+        }
+        if (req.price() == null) {
+            priceDate = null;
+        }
+        checkDate(priceDate, "价格日期", false);
+        repo.updateStockPrice(id, req.price(), priceDate);
+    }
+
+    @Transactional
+    public void deleteStock(long id) {
+        requireStock(id);
+        repo.deleteStock(id);
+    }
+
+    // ==================== 交易 ====================
+
+    @Transactional
+    public long createTrade(TradeRequest req) {
+        requireStock(req.stockId());
+        String side = normalizeSide(req.side());
+        checkDate(req.tradeDate(), "成交日期", true);
+
+        long id = repo.insertTrade(req.stockId(), req.tradeDate().trim(), side, req.price(),
+                req.quantity(), nz(req.commission()), nz(req.stampTax()), nz(req.otherFee()),
+                blankToNull(req.note()), now());
+        validatePosition(req.stockId());
+        return id;
+    }
+
+    @Transactional
+    public void updateTrade(long id, TradeRequest req) {
+        Trade existing = repo.findTrade(id)
+                .orElseThrow(() -> new ApiException(404, "交易记录不存在"));
+        requireStock(req.stockId());
+        String side = normalizeSide(req.side());
+        checkDate(req.tradeDate(), "成交日期", true);
+
+        int updated = repo.updateTrade(id, req.stockId(), req.tradeDate().trim(), side, req.price(),
+                req.quantity(), nz(req.commission()), nz(req.stampTax()), nz(req.otherFee()),
+                blankToNull(req.note()));
+        if (updated == 0) {
+            throw new ApiException(404, "交易记录不存在");
+        }
+        validatePosition(req.stockId());
+        if (!existing.stockId().equals(req.stockId())) {
+            validatePosition(existing.stockId());
+        }
+    }
+
+    @Transactional
+    public void deleteTrade(long id) {
+        repo.findTrade(id).orElseThrow(() -> new ApiException(404, "交易记录不存在"));
+        repo.deleteTrade(id);
+    }
+
+    // ==================== 分红 ====================
+
+    @Transactional
+    public long createDividend(DividendRequest req) {
+        requireStock(req.stockId());
+        checkDate(req.payDate(), "到账日期", true);
+        checkDate(blankToNull(req.exDate()), "除权除息日", false);
+        return repo.insertDividend(req.stockId(), blankToNull(req.exDate()), req.payDate().trim(),
+                req.perShare(), req.quantity(), nz(req.tax()), blankToNull(req.note()), now());
+    }
+
+    @Transactional
+    public void updateDividend(long id, DividendRequest req) {
+        repo.findDividend(id).orElseThrow(() -> new ApiException(404, "分红记录不存在"));
+        requireStock(req.stockId());
+        checkDate(req.payDate(), "到账日期", true);
+        checkDate(blankToNull(req.exDate()), "除权除息日", false);
+        int updated = repo.updateDividend(id, req.stockId(), blankToNull(req.exDate()),
+                req.payDate().trim(), req.perShare(), req.quantity(), nz(req.tax()),
+                blankToNull(req.note()));
+        if (updated == 0) {
+            throw new ApiException(404, "分红记录不存在");
+        }
+    }
+
+    @Transactional
+    public void deleteDividend(long id) {
+        repo.findDividend(id).orElseThrow(() -> new ApiException(404, "分红记录不存在"));
+        repo.deleteDividend(id);
+    }
+
+    // ==================== 导入导出 ====================
+
+    public ImportPayload exportPayload() {
+        List<ImportPayload.StockRow> stocks = repo.findAllStocks().stream()
+                .map(s -> new ImportPayload.StockRow(s.id(), s.code(), s.name(), s.market(),
+                        s.currency(), s.currentPrice(), s.priceDate(), s.note()))
+                .toList();
+        List<ImportPayload.TradeRow> trades = repo.findAllTrades().stream()
+                .map(t -> new ImportPayload.TradeRow(t.stockId(), t.tradeDate(), t.side(), t.price(),
+                        t.quantity(), t.commission(), t.stampTax(), t.otherFee(), t.note()))
+                .toList();
+        List<ImportPayload.DividendRow> dividends = repo.findAllDividends().stream()
+                .map(d -> new ImportPayload.DividendRow(d.stockId(), d.exDate(), d.payDate(),
+                        d.perShare(), d.quantity(), d.tax(), d.note()))
+                .toList();
+        return new ImportPayload(stocks, trades, dividends);
+    }
+
+    @Transactional
+    public ImportResult importPayload(ImportPayload payload) {
+        Map<Long, Long> idMap = new HashMap<>();
+        int importedStocks = 0;
+        int importedTrades = 0;
+        int importedDividends = 0;
+        int skipped = 0;
+
+        for (ImportPayload.StockRow row : safe(payload.stocks())) {
+            if (row.code() == null || row.code().isBlank()
+                    || row.name() == null || row.name().isBlank()) {
+                skipped++;
+                continue;
+            }
+            String market = blankToDefault(row.market(), "A股");
+            String currency = blankToDefault(row.currency(), "CNY");
+            try {
+                Optional<Stock> existing = repo.findStockByCodeAndMarket(row.code().trim(), market);
+                if (existing.isPresent()) {
+                    if (row.id() != null) {
+                        idMap.put(row.id(), existing.get().id());
+                    }
+                } else {
+                    long newId = repo.insertStock(row.code().trim(), row.name().trim(), market,
+                            currency, row.currentPrice(), blankToNull(row.priceDate()),
+                            blankToNull(row.note()), now());
+                    if (row.id() != null) {
+                        idMap.put(row.id(), newId);
+                    }
+                }
+                importedStocks++;
+            } catch (RuntimeException ex) {
+                skipped++;
+            }
+        }
+
+        for (ImportPayload.TradeRow row : safe(payload.trades())) {
+            Long stockId = resolveStockId(row.stockId(), idMap);
+            if (stockId == null || row.price() == null || row.quantity() == null
+                    || row.quantity() <= 0 || row.tradeDate() == null) {
+                skipped++;
+                continue;
+            }
+            try {
+                repo.insertTrade(stockId, row.tradeDate().trim(), normalizeSide(row.side()),
+                        row.price(), row.quantity(), nz(row.commission()), nz(row.stampTax()),
+                        nz(row.otherFee()), blankToNull(row.note()), now());
+                importedTrades++;
+            } catch (RuntimeException ex) {
+                skipped++;
+            }
+        }
+
+        for (ImportPayload.DividendRow row : safe(payload.dividends())) {
+            Long stockId = resolveStockId(row.stockId(), idMap);
+            if (stockId == null || row.perShare() == null || row.quantity() == null
+                    || row.quantity() <= 0 || row.payDate() == null) {
+                skipped++;
+                continue;
+            }
+            try {
+                repo.insertDividend(stockId, blankToNull(row.exDate()), row.payDate().trim(),
+                        row.perShare(), row.quantity(), nz(row.tax()), blankToNull(row.note()), now());
+                importedDividends++;
+            } catch (RuntimeException ex) {
+                skipped++;
+            }
+        }
+
+        return new ImportResult(importedStocks, importedTrades, importedDividends, skipped);
+    }
+
+    private Long resolveStockId(Long requestedId, Map<Long, Long> idMap) {
+        if (requestedId == null) {
+            return null;
+        }
+        Long mapped = idMap.get(requestedId);
+        if (mapped != null) {
+            return mapped;
+        }
+        return repo.findStock(requestedId).map(Stock::id).orElse(null);
+    }
+
+    private static <T> List<T> safe(List<T> list) {
+        return list == null ? List.of() : list;
+    }
+
+    // ==================== 工具方法 ====================
+
+    private void validatePosition(long stockId) {
+        long qty = 0;
+        for (Trade trade : repo.findTradesByStock(stockId)) {
+            qty += SIDE_BUY.equals(trade.side()) ? trade.quantity() : -trade.quantity();
+            if (qty < 0) {
+                throw new ApiException("卖出数量超过持仓，请先补充更早的买入记录");
+            }
+        }
+    }
+
+    private Stock requireStock(long id) {
+        return repo.findStock(id).orElseThrow(() -> new ApiException(404, "股票不存在"));
+    }
+
+    private static String normalizeSide(String side) {
+        if (side == null) {
+            throw new ApiException("交易方向不能为空");
+        }
+        String value = side.trim().toLowerCase();
+        if ("buy".equals(value) || "买入".equals(side.trim())) {
+            return SIDE_BUY;
+        }
+        if ("sell".equals(value) || "卖出".equals(side.trim())) {
+            return SIDE_SELL;
+        }
+        throw new ApiException("交易方向只能为 buy 或 sell");
+    }
+
+    private static void checkDate(String value, String label, boolean required) {
+        if (value == null || value.isBlank()) {
+            if (required) {
+                throw new ApiException(label + "不能为空");
+            }
+            return;
+        }
+        try {
+            LocalDate.parse(value.trim());
+        } catch (DateTimeParseException ex) {
+            throw new ApiException(label + "格式应为 YYYY-MM-DD");
+        }
+    }
+
+    private static BigDecimal nz(BigDecimal value) {
+        return value == null ? ZERO : value;
+    }
+
+    private static BigDecimal money(BigDecimal value) {
+        return value == null ? null : value.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static String blankToDefault(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value.trim();
+    }
+
+    private static String today() {
+        return LocalDate.now().toString();
+    }
+
+    private static String now() {
+        return LocalDateTime.now().format(DATE_TIME);
+    }
+}

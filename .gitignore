@@ -1,0 +1,19 @@
+target/
+!.mvn/wrapper/maven-wrapper.jar
+*.iml
+.idea/
+.vscode/
+.settings/
+.classpath
+.project
+
+# 本地运行数据
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+.DS_Store
+Thumbs.db
+npm-debug.log*

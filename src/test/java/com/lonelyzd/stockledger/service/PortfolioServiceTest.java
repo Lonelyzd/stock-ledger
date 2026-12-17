@@ -1,0 +1,137 @@
+package com.lonelyzd.stockledger.service;
+
+import com.lonelyzd.stockledger.domain.Dividend;
+import com.lonelyzd.stockledger.domain.Stock;
+import com.lonelyzd.stockledger.domain.Trade;
+import com.lonelyzd.stockledger.dto.PortfolioResponse;
+import com.lonelyzd.stockledger.dto.StockMetrics;
+import com.lonelyzd.stockledger.repo.PortfolioRepository;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * 只验证收益计算口径，仓储层用 mock 顶替。
+ */
+class PortfolioServiceTest {
+
+    private final PortfolioRepository repo = mock(PortfolioRepository.class);
+    private final PortfolioService service = new PortfolioService(repo);
+
+    private static Stock stock(BigDecimal currentPrice) {
+        return new Stock(1L, "600519", "贵州茅台", "A股", "CNY", currentPrice,
+                currentPrice == null ? null : "2026-12-17", null, "2026-01-01 09:00:00");
+    }
+
+    private static Trade trade(long id, String side, String price, long quantity,
+                               String commission, String stampTax) {
+        return new Trade(id, 1L, "2026-01-06", side, new BigDecimal(price), quantity,
+                new BigDecimal(commission), new BigDecimal(stampTax), BigDecimal.ZERO,
+                null, "2026-01-06 10:00:00");
+    }
+
+    private StockMetrics single(Stock stock, List<Trade> trades, List<Dividend> dividends) {
+        when(repo.findAllStocks()).thenReturn(List.of(stock));
+        when(repo.findAllTrades()).thenReturn(trades);
+        when(repo.findAllDividends()).thenReturn(dividends);
+        PortfolioResponse response = service.buildPortfolio();
+        assertEquals(1, response.stocks().size());
+        return response.stocks().get(0);
+    }
+
+    @Test
+    @DisplayName("移动加权平均成本：两笔买入 + 部分卖出 + 分红")
+    void weightedAverageCostWithPartialSell() {
+        List<Trade> trades = List.of(
+                trade(1, "buy", "10", 100, "5", "0"),
+                trade(2, "buy", "12", 100, "5", "0"),
+                trade(3, "sell", "14", 100, "5", "2"));
+        List<Dividend> dividends = List.of(new Dividend(1L, 1L, "2026-06-01", "2026-06-10",
+                new BigDecimal("0.5"), 200, new BigDecimal("10"), null, "2026-06-10 09:00:00"));
+
+        StockMetrics m = single(stock(new BigDecimal("13")), trades, dividends);
+
+        assertEquals(100, m.quantity());
+        assertEquals(new BigDecimal("11.0500"), m.avgCost());
+        assertEquals(new BigDecimal("1105.00"), m.costAmount());
+        assertEquals(new BigDecimal("1300.00"), m.marketValue());
+        assertEquals(new BigDecimal("195.00"), m.unrealizedPnl());
+        assertEquals(new BigDecimal("288.00"), m.realizedPnl());
+        assertEquals(new BigDecimal("100.00"), m.dividendGross());
+        assertEquals(new BigDecimal("10.00"), m.dividendTax());
+        assertEquals(new BigDecimal("90.00"), m.dividendNet());
+        assertEquals(new BigDecimal("573.00"), m.totalPnl());
+        assertEquals(new BigDecimal("2210.00"), m.buyCash());
+        assertEquals(new BigDecimal("0.259276"), m.returnRate());
+        assertEquals(3, m.tradeCount());
+        assertEquals(1, m.dividendCount());
+        assertFalse(m.priceMissing());
+        assertTrue(m.hasOpenPosition());
+    }
+
+    @Test
+    @DisplayName("未填现价时市值按成本计，浮动盈亏为 0")
+    void missingPriceFallsBackToCost() {
+        StockMetrics m = single(stock(null), List.of(trade(1, "buy", "20", 10, "1", "0")), List.of());
+
+        assertTrue(m.priceMissing());
+        assertEquals(new BigDecimal("201.00"), m.costAmount());
+        assertEquals(new BigDecimal("201.00"), m.marketValue());
+        assertEquals(new BigDecimal("0.00"), m.unrealizedPnl());
+        assertEquals(new BigDecimal("0.00"), m.totalPnl());
+        assertEquals(new BigDecimal("0.000000"), m.returnRate());
+    }
+
+    @Test
+    @DisplayName("全部卖出后持仓与成本归零，盈亏全部转为已实现")
+    void closedPositionResetsCost() {
+        List<Trade> trades = List.of(
+                trade(1, "buy", "5", 100, "0", "0"),
+                trade(2, "sell", "6", 100, "0", "0"));
+
+        StockMetrics m = single(stock(new BigDecimal("6")), trades, List.of());
+
+        assertEquals(0, m.quantity());
+        assertNull(m.avgCost());
+        assertEquals(new BigDecimal("0.00"), m.costAmount());
+        assertEquals(new BigDecimal("0.00"), m.marketValue());
+        assertEquals(new BigDecimal("100.00"), m.realizedPnl());
+        assertEquals(new BigDecimal("100.00"), m.totalPnl());
+        assertFalse(m.hasOpenPosition());
+    }
+
+    @Test
+    @DisplayName("汇总按币种分组，不做汇率折算")
+    void summaryGroupsByCurrency() {
+        Stock cny = new Stock(1L, "600519", "贵州茅台", "A股", "CNY", new BigDecimal("13"),
+                "2026-12-17", null, null);
+        Stock usd = new Stock(2L, "AAPL", "Apple", "美股", "USD", new BigDecimal("200"),
+                "2026-12-17", null, null);
+        Trade buyCny = new Trade(1L, 1L, "2026-01-06", "buy", new BigDecimal("10"), 100,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, null);
+        Trade buyUsd = new Trade(2L, 2L, "2026-01-06", "buy", new BigDecimal("150"), 10,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, null);
+
+        when(repo.findAllStocks()).thenReturn(List.of(cny, usd));
+        when(repo.findAllTrades()).thenReturn(List.of(buyCny, buyUsd));
+        when(repo.findAllDividends()).thenReturn(List.of());
+
+        PortfolioResponse response = service.buildPortfolio();
+
+        assertEquals(2, response.summary().size());
+        assertEquals("CNY", response.summary().get(0).currency());
+        assertEquals(new BigDecimal("1300.00"), response.summary().get(0).marketValue());
+        assertEquals("USD", response.summary().get(1).currency());
+        assertEquals(new BigDecimal("2000.00"), response.summary().get(1).marketValue());
+        assertEquals(2, response.summary().get(0).stockCount() + response.summary().get(1).stockCount());
+    }
+}

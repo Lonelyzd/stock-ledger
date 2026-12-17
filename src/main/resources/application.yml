@@ -1,0 +1,29 @@
+server:
+  port: ${PORT:8080}
+
+spring:
+  application:
+    name: stock-ledger
+  datasource:
+    url: jdbc:sqlite:${DB_PATH:./data/portfolio.db}
+    driver-class-name: org.sqlite.JDBC
+    hikari:
+      # SQLite 同一时刻只允许一个写入者，单连接最稳
+      maximum-pool-size: 1
+      minimum-idle: 1
+      connection-init-sql: PRAGMA foreign_keys = ON
+      data-source-properties:
+        busy_timeout: 5000
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+    default-property-inclusion: always
+
+logging:
+  level:
+    root: INFO
+    com.lonelyzd.stockledger: INFO

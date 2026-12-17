@@ -1,0 +1,15 @@
+services:
+  stock-ledger:
+    build: .
+    image: stock-ledger:latest
+    container_name: stock-ledger
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      TZ: Asia/Shanghai
+      DB_PATH: /data/portfolio.db
+      JAVA_OPTS: "-Xms128m -Xmx256m"
+    volumes:
+      # SQLite 数据库落在宿主机 ./data，删容器不丢数据
+      - ./data:/data
