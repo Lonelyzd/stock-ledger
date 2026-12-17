@@ -46,6 +46,12 @@ public class SchemaMigration implements ApplicationRunner {
                 }
                 log.info("数据库升级完成：stocks 表已加入 tags 列");
             }
+            // 费率按市场拆分：旧库 user_settings 以 user_id 为主键，一个用户只能存一套费率，
+            // 无法容纳多个市场，必须重建表。旧数据统一归入默认市场「A股」。
+            if (hasTable(conn, "user_settings") && !hasColumn(conn, "user_settings", "market")) {
+                rebuildUserSettingsTable(conn);
+                log.info("数据库升级完成：user_settings 表已加入 market 列，唯一约束改为 (user_id, market)，旧数据归入 A股");
+            }
         } catch (SQLException ex) {
             log.error("数据库升级失败，请备份 data 目录后手动处理", ex);
         }
@@ -89,6 +95,52 @@ public class SchemaMigration implements ApplicationRunner {
     private void ensureUserIndex(Connection conn) throws SQLException {
         try (Statement st = conn.createStatement()) {
             st.execute("CREATE INDEX IF NOT EXISTS idx_stocks_user ON stocks(user_id)");
+        }
+    }
+
+    /**
+     * 重建 user_settings：从「每用户一条」升级为「每用户每市场一条」。
+     * 旧表 user_id 是主键，无法直接加 UNIQUE(user_id, market)，因此走 建新表 → 拷数据 → 换名。
+     * 该表没有被其它表外键引用，重建不会影响 stocks / trades / dividends。
+     */
+    private void rebuildUserSettingsTable(Connection conn) throws SQLException {
+        boolean autoCommit = conn.getAutoCommit();
+        conn.setAutoCommit(true);
+        try (Statement st = conn.createStatement()) {
+            st.execute("PRAGMA foreign_keys = OFF");
+        }
+        try (Statement st = conn.createStatement()) {
+            st.execute("CREATE TABLE user_settings_migrated ("
+                    + "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,"
+                    + "market TEXT NOT NULL DEFAULT 'A股',"
+                    + "buy_commission_rate REAL NOT NULL DEFAULT 0.025,"
+                    + "sell_commission_rate REAL NOT NULL DEFAULT 0.025,"
+                    + "stamp_tax_rate REAL NOT NULL DEFAULT 0.05,"
+                    + "transfer_fee_rate REAL NOT NULL DEFAULT 0.001,"
+                    + "min_commission REAL NOT NULL DEFAULT 5,"
+                    + "auto_fee INTEGER NOT NULL DEFAULT 1,"
+                    + "updated_at TEXT NOT NULL,"
+                    + "UNIQUE (user_id, market))");
+            st.execute("INSERT INTO user_settings_migrated "
+                    + "(user_id, market, buy_commission_rate, sell_commission_rate, stamp_tax_rate, "
+                    + "transfer_fee_rate, min_commission, auto_fee, updated_at) "
+                    + "SELECT user_id, 'A股', buy_commission_rate, sell_commission_rate, stamp_tax_rate, "
+                    + "transfer_fee_rate, min_commission, auto_fee, updated_at FROM user_settings");
+            st.execute("DROP TABLE user_settings");
+            st.execute("ALTER TABLE user_settings_migrated RENAME TO user_settings");
+        } finally {
+            try (Statement st = conn.createStatement()) {
+                st.execute("PRAGMA foreign_keys = ON");
+            }
+            conn.setAutoCommit(autoCommit);
+        }
+    }
+
+    private static boolean hasTable(Connection conn, String table) throws SQLException {
+        try (Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery(
+                     "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '" + table + "'")) {
+            return rs.next();
         }
     }
 

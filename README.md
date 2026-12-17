@@ -2,12 +2,14 @@
 AIGC:
     Label: "1"
     ContentProducer: 001191440300708461136T1XGW3
-    ProduceID: f0e358d1719b1d5ef499f9b2d6c9d1dd_01af86fffa0011f1b0e9525400dc9a98
-    ReservedCode1: PsXeIE4y7dWsj3v5w3JJjYXnwvHaRYEwg4FW6rR16myBCMie16FOR1/YRCSjOUsSULid4Iwew4rM6thEMRkabVSPwiJQaHUy9bRxeKbqZ1K9wXl674pL2bnWlewyyycCyT3N4XG7wWeTTv3dm2r1kM3f7LS30FMCD/3GjeAmb5KnYyG2PZ6TxkPyfxE=
+    ProduceID: f0e358d1719b1d5ef499f9b2d6c9d1dd_64e68334fa2111f1b0e9525400dc9a98
+    ReservedCode1: Ykr2bq3Ys0BdEiDwsBwP8KAAioI0A7ttLVNbTQ+kJiFXCbaBbE0h9CITCE3MyHwbivffruQVQvNd9bt3Ox8gpncdnAVuGPSXMtU/xNBxG2ElVLGp3AjERiov32pMlP+0xoDagHoR6VctrGtraXS62pz4t/QBW420Hy2oBFWueM7P6r+29ssWtYMt5LM=
     ContentPropagator: 001191440300708461136T1XGW3
-    PropagateID: f0e358d1719b1d5ef499f9b2d6c9d1dd_01af86fffa0011f1b0e9525400dc9a98
-    ReservedCode2: PsXeIE4y7dWsj3v5w3JJjYXnwvHaRYEwg4FW6rR16myBCMie16FOR1/YRCSjOUsSULid4Iwew4rM6thEMRkabVSPwiJQaHUy9bRxeKbqZ1K9wXl674pL2bnWlewyyycCyT3N4XG7wWeTTv3dm2r1kM3f7LS30FMCD/3GjeAmb5KnYyG2PZ6TxkPyfxE=
+    PropagateID: f0e358d1719b1d5ef499f9b2d6c9d1dd_64e68334fa2111f1b0e9525400dc9a98
+    ReservedCode2: Ykr2bq3Ys0BdEiDwsBwP8KAAioI0A7ttLVNbTQ+kJiFXCbaBbE0h9CITCE3MyHwbivffruQVQvNd9bt3Ox8gpncdnAVuGPSXMtU/xNBxG2ElVLGp3AjERiov32pMlP+0xoDagHoR6VctrGtraXS62pz4t/QBW420Hy2oBFWueM7P6r+29ssWtYMt5LM=
 ---
+
+
 
 # Stock Ledger
 
@@ -29,7 +31,7 @@ AIGC:
 - **持仓标签**：给股票打自定义标签（如 白酒 / 新能源 / 长期持有），持仓页按标签筛选，点表格里的标签即可切换（见下文「持仓标签」）。
 - **持仓下钻**：页面以持仓为主视图，点股票名称（或「明细」）进入该股明细，交易记录与分红记录都在这一层查看，不再与持仓平级做 Tab（见下文「持仓 → 明细下钻」）。
 - **交易流水**：买入 / 卖出，记录成交价、数量、佣金、印花税、其他费用。
-- **费率设置**：每个账户可单独配置买入 / 卖出佣金费率、印花税率、过户费率与最低佣金，记交易时按费率自动算费（见下文「费率设置与自动算费」）。
+- **费率设置**：按**市场**分别配置买入 / 卖出佣金费率、印花税率、过户费率与最低佣金，ETF / 场内基金走「基金」这一组，与股票费率完全独立；记交易时按该股票所属市场自动匹配费率算费（见下文「费率设置与自动算费」）。
 - **分红记录**：每股分红、股数、扣税，自动算税后金额。
 - **全部流水**：需要跨股票查看时，持仓页「全部流水」可打开全账户交易 / 分红总账，点股票名还能回到该股明细。
 - **成本核算**：移动加权平均成本，卖出时同步结转已实现盈亏。
@@ -112,7 +114,9 @@ java -jar target/stock-ledger.jar
 
 带账户的上一版本库（有 `user_id`、无 `tags`）升级时同样免手工操作：`SchemaMigration` 检测到缺少 `tags` 列会自动 `ALTER TABLE stocks ADD COLUMN tags`，原有股票全部保留，标签为空。
 
-本次新增的 `user_settings` 表由 `schema.sql` 的 `CREATE TABLE IF NOT EXISTS` 建出，老库启动时自动补齐，无需手工迁移；未配置过费率的账户一律按默认值（佣金万 2.5、印花税 0.05%、过户费万 0.1、最低佣金 5 元）计算。
+`user_settings` 表同样免手工迁移：新库由 `schema.sql` 直接建成为 `(user_id, market)` 唯一；老库若还是「每账户一套费率」的旧结构（没有 `market` 列），`SchemaMigration` 会在启动时重建该表，把旧记录整体归入 `A股`，其余市场回落到各自默认值。迁移幂等，重复启动不会重复执行。
+
+未配置过任何费率的账户一律按市场默认值计算：A 股佣金万 2.5、印花税 0.05%、过户费万 0.1、最低佣金 5 元；**ETF / 场内基金归入「基金」市场，默认免印花税、免过户费**，只有佣金；港股印花税双向 0.1%；美股 / 可转债默认免印花税与过户费。任一市场未单独配置时，该市场的交易都会回落到该市场的默认值，不会串用 A 股费率。
 
 ## 配置项
 
@@ -189,20 +193,38 @@ java -jar target/stock-ledger.jar
 
 ## 费率设置与自动算费
 
-页面右上角「费率设置」按账户保存一套费用参数，费率单位统一是**百分比**：`0.025` 表示 `0.025%`，也就是万分之 2.5。
+页面右上角「费率设置」按**市场**分组，每个市场一套费用参数，弹窗内用 Tab 切换：`A股 / 港股 / 美股 / 基金 / 可转债 / 其他`。费率单位统一是**百分比**：`0.025` 表示 `0.025%`，也就是万分之 2.5。
 
-| 参数 | 默认值 | 作用范围 |
-| --- | --- | --- |
-| 买入佣金费率 | `0.025`（万 2.5） | 买入成交额 |
-| 卖出佣金费率 | `0.025`（万 2.5） | 卖出成交额 |
-| 印花税率 | `0.05`（0.05%） | 仅卖出 |
-| 过户费率 | `0.001`（万 0.1） | 买卖双向，写入「其他费用」 |
-| 最低佣金 | `5` 元 | 佣金按费率算出来不足该值时补足；佣金费率为 0 时不生效 |
-| 自动计算费用 | 开 | 关闭后记交易一律手动填费用 |
+**ETF 与股票严格分开**：股票按自身 `market` 取费率；ETF、LOF、场内基金等在保存与算费时统一归一为「基金」市场，使用「基金」Tab 的费率，**不会**套用 A 股股票的印花税与过户费。
+
+各组默认值：
+
+| 市场 | 买入 / 卖出佣金 | 印花税 | 过户费 | 最低佣金 |
+| --- | --- | --- | --- | --- |
+| A股 | `0.025`（万 2.5） | `0.05`（仅卖出） | `0.001`（万 0.1，双向） | `5` 元 |
+| 港股 | `0.025` | `0.1`（买卖双向） | `0` | `5` 元 |
+| 美股 | `0.025` | `0` | `0` | `5` 元 |
+| 基金（含 ETF） | `0.025` | `0` | `0` | `5` 元 |
+| 可转债 | `0.025` | `0` | `0` | `5` 元 |
+| 其他 | `0.025` | `0` | `0` | `5` 元 |
+
+通用参数：
+
+| 参数 | 说明 |
+| --- | --- |
+| 买入佣金费率 | 按买入成交额计算 |
+| 卖出佣金费率 | 按卖出成交额计算 |
+| 印花税率 | A 股仅卖出收取；港股买卖双向；ETF / 基金、可转债、美股为 0 |
+| 过户费率 | 仅 A 股收取，买卖双向，写入「其他费用」 |
+| 最低佣金 | 佣金按费率算出来不足该值时补足；佣金费率为 0 时不生效 |
+| 自动计算费用 | 弹窗底部一个开关，对所有市场统一生效；关闭后记交易一律手动填费用 |
 
 规则与实现细节：
 
-- **保存时以服务端为准**：交易弹窗勾选「按费率自动计算」时，前端只展示试算结果、提交时把费用字段置空，由后端用当前费率重算后落库，避免前后端算法漂移；取消勾选则按手工填写值原样保存。
+- **按市场匹配费率**：落库时 `user_settings` 以 `(user_id, market)` 为唯一键，每用户每市场一条记录；新增 / 编辑交易时后端从股票记录读取 `market`，用该市场的费率算费，前端试算与后端落库口径一致。
+- **未配置回落**：某市场没存过设置时使用该市场的默认值（而不是 A 股设置），所以只配过 A 股的账户，买 ETF 不会误收印花税与过户费。
+- **保存互不覆盖**：费率设置弹窗保存时按市场逐个 PUT（每个市场一条请求），写入时只覆盖同一 `(user_id, market)` 的记录，改「基金」不会影响「A股」。
+- **保存时以服务端为准**：交易弹窗勾选「按费率自动计算」时，前端只展示试算结果、提交时把费用字段置空，由后端用当前股票所属市场的费率重算后落库，避免前后端算法漂移；取消勾选则按手工填写值原样保存。
 - **手工值优先**：请求里带了任一费用字段且三个都齐全时，后端不做任何覆盖，适用于按券商实际扣费记账。
 - **编辑旧记录**：编辑已有交易时默认切到手动模式并回显原费用，避免重算覆盖历史实际扣费；需要重算就手动打开开关。
 - **最低佣金只在有佣金费率时生效**：费率填 0 表示该渠道零佣金，不会被强收 5 元。
@@ -250,8 +272,8 @@ java -jar target/stock-ledger.jar
 | PUT | `/api/stocks/{id}` | 编辑股票 |
 | PATCH | `/api/stocks/{id}/price` | 只更新现价 / 价格日期 |
 | DELETE | `/api/stocks/{id}` | 删除股票（级联删除其交易与分红） |
-| GET | `/api/settings` | 读取当前账户费率设置，未配置返回默认值 |
-| PUT | `/api/settings` | 保存费率设置（费率百分比，单笔上限 5%；最低佣金上限 1000 元） |
+| GET | `/api/settings` | 读取费率设置：不带 `market` 返回 `{defaultMarket, markets, settings}`（`settings` 按市场名分组）；带 `?market=基金` 只返回该市场（未配置则为默认值） |
+| PUT | `/api/settings` | 保存某个市场的费率设置，请求体必须带 `market`；按 `(user_id, market)` 覆盖，不影响其他市场 |
 | POST | `/api/trades` | 新增交易 |
 | PUT | `/api/trades/{id}` | 编辑交易 |
 | DELETE | `/api/trades/{id}` | 删除交易 |
@@ -272,12 +294,22 @@ curl -X POST http://127.0.0.1:8080/api/stocks \
 
 curl -X PUT http://127.0.0.1:8080/api/settings \
   -H 'Content-Type: application/json' \
-  -d '{"buyCommissionRate":0.025,"sellCommissionRate":0.025,"stampTaxRate":0.05,"transferFeeRate":0.001,"minCommission":5,"autoFee":true}'
+  -d '{"market":"A股","buyCommissionRate":0.025,"sellCommissionRate":0.025,"stampTaxRate":0.05,"transferFeeRate":0.001,"minCommission":5,"autoFee":true}'
 
-# 不传费用字段时按账户费率自动计算
+# ETF / 场内基金单独一组，免印花税、免过户费
+curl -X PUT http://127.0.0.1:8080/api/settings \
+  -H 'Content-Type: application/json' \
+  -d '{"market":"基金","buyCommissionRate":0.025,"sellCommissionRate":0.025,"stampTaxRate":0,"transferFeeRate":0,"minCommission":5,"autoFee":true}'
+
+# 不传费用字段时，按该股票所属市场的费率自动计算
 curl -X POST http://127.0.0.1:8080/api/trades \
   -H 'Content-Type: application/json' \
   -d '{"stockId":1,"side":"buy","tradeDate":"2026-01-06","price":1480,"quantity":100}'
+
+# market=基金 的股票（如 510300）会自动走「基金」费率，不收印花税与过户费
+curl -X POST http://127.0.0.1:8080/api/trades \
+  -H 'Content-Type: application/json' \
+  -d '{"stockId":2,"side":"sell","tradeDate":"2026-01-07","price":4.02,"quantity":1000}'
 
 # 传了费用字段则按填写值记账
 curl -X POST http://127.0.0.1:8080/api/trades \
@@ -291,9 +323,10 @@ curl -X POST http://127.0.0.1:8080/api/trades \
 mvn test
 ```
 
-两组测试：
+三组测试：
 
 - `PortfolioServiceTest`：Mockito 打桩仓储，验证成本与收益计算口径（买卖结转、分红扣税、清仓、收益率）。
+- `FeeSettingsServiceTest`：真实 SQLite 内存库，验证按市场取默认值、A 股与基金（ETF）费率互不影响、同一市场重复保存只更新一行、ETF 别名归一为基金。
 - `AccountIsolationTest`：真实 SQLite 内存库 + 真实 SQL，验证注册登录、用户名大小写不敏感、密码错误 401、两账户同名股票共存、跨账户读写 404、导出只含本账户数据。
 
 > 在受限容器里跑 Mockito 可能报 `Could not self-attach to current VM`，属环境限制，本地 IDE 或 CI 上正常。只想验证编译可加 `-DskipTests`。
@@ -343,9 +376,10 @@ stock-ledger/
 - [x] 添加股票时代码 / 名称自动补全
 - [x] 持仓标签与标签筛选
 - [x] 持仓下钻到单股交易 / 分红明细
-- [x] 按账户配置费率并自动算佣金 / 印花税 / 过户费（含最低佣金）
+- [x] 按市场配置费率并自动算佣金 / 印花税 / 过户费（含最低佣金，ETF / 基金与股票独立）
 
 ## License
 
 [MIT](LICENSE) © 2026 Lonelyzd
+*（内容由AI生成，仅供参考）*
 *（内容由AI生成，仅供参考）*

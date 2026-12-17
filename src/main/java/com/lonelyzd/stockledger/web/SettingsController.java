@@ -9,8 +9,10 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -24,11 +26,27 @@ public class SettingsController {
         this.service = service;
     }
 
+    /**
+     * 不带 market：返回按市场分组的全部费率（含默认值与用户持仓涉及的市场）；
+     * 带 market：只返回该市场的费率，便于单市场调用。
+     */
     @GetMapping
-    public Map<String, Object> get(@RequestAttribute("userId") long userId) {
-        return toMap(service.effective(userId));
+    public Map<String, Object> get(@RequestAttribute("userId") long userId,
+                                   @RequestParam(name = "market", required = false) String market) {
+        if (market != null && !market.isBlank()) {
+            return toMap(service.effective(userId, market));
+        }
+        Map<String, UserSettings> all = service.effectiveAll(userId);
+        Map<String, Object> settings = new LinkedHashMap<>();
+        all.forEach((marketName, value) -> settings.put(marketName, toMap(value)));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("defaultMarket", FeeSettingsService.DEFAULT_MARKET);
+        body.put("markets", new ArrayList<>(all.keySet()));
+        body.put("settings", settings);
+        return body;
     }
 
+    /** 请求体必须带 market，按 (user_id, market) 覆盖写入，同一市场不会重复。 */
     @PutMapping
     public Map<String, Object> save(@RequestAttribute("userId") long userId,
                                     @Valid @RequestBody SettingsRequest request) {
@@ -37,6 +55,7 @@ public class SettingsController {
 
     private static Map<String, Object> toMap(UserSettings settings) {
         Map<String, Object> body = new LinkedHashMap<>();
+        body.put("market", settings.market());
         body.put("buyCommissionRate", settings.buyCommissionRate());
         body.put("sellCommissionRate", settings.sellCommissionRate());
         body.put("stampTaxRate", settings.stampTaxRate());

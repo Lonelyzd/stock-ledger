@@ -572,7 +572,8 @@
                width="500px" :close-on-click-modal="false">
         <el-form ref="tradeForm" :model="tradeForm" :rules="tradeRules" label-width="90px" size="small">
             <el-form-item label="股票" prop="stockId">
-                <el-select v-model="tradeForm.stockId" filterable placeholder="选择股票" style="width: 100%">
+                <el-select v-model="tradeForm.stockId" filterable placeholder="选择股票" style="width: 100%"
+                           @change="onTradeStockChange">
                     <el-option v-for="s in stocks" :key="s.id" :label="s.name + '（' + s.code + '）'" :value="s.id"></el-option>
                 </el-select>
             </el-form-item>
@@ -597,12 +598,12 @@
             <el-form-item label="费用计算">
                 <el-switch v-model="tradeForm.autoFee" active-text="按费率自动计算" inactive-text="手动填写"></el-switch>
                 <p class="muted fee-estimate" v-if="tradeForm.autoFee && tradeEstimate">
-                    成交额 {{ money(tradeEstimate.amount) }} · 佣金 {{ money(tradeEstimate.commission) }}
+                    {{ tradeEstimate.market }}费率 · 成交额 {{ money(tradeEstimate.amount) }} · 佣金 {{ money(tradeEstimate.commission) }}
                     · 印花税 {{ money(tradeEstimate.stampTax) }} · 过户费 {{ money(tradeEstimate.otherFee) }}
                     · 合计 <strong>{{ money(tradeEstimate.total) }}</strong>
                 </p>
                 <p class="muted fee-estimate" v-else-if="tradeForm.autoFee">
-                    填写成交价与数量后按账户费率试算
+                    填写成交价与数量后，按该股票所属市场的费率试算
                 </p>
             </el-form-item>
             <el-form-item label="佣金">
@@ -637,6 +638,14 @@
                     <el-option v-for="s in stocks" :key="s.id" :label="s.name + '（' + s.code + '）'" :value="s.id"></el-option>
                 </el-select>
             </el-form-item>
+            <el-form-item label="所属市场">
+                <span class="muted">{{ dividendForm.market }}</span>
+            </el-form-item>
+            <el-form-item label="分红方案">
+                <el-button size="small" icon="el-icon-refresh" :loading="dividendPlanLoading"
+                           @click="fetchDividendPlans">自动获取</el-button>
+                <span class="muted unit-tip">从东方财富获取最近分红方案，采用后仍可手动修改</span>
+            </el-form-item>
             <el-form-item label="除权除息日">
                 <el-date-picker v-model="dividendForm.exDate" type="date" value-format="yyyy-MM-dd"
                                 placeholder="可不填" style="width: 100%"></el-date-picker>
@@ -667,39 +676,77 @@
         </span>
     </el-dialog>
 
-    <!-- 费率设置对话框 -->
-    <el-dialog title="费率设置" :visible.sync="settingsDialogVisible" width="520px" :close-on-click-modal="false">
-        <el-form :model="settingsForm" label-width="120px" size="small">
-            <el-form-item label="买入佣金费率">
-                <el-input-number v-model="settingsForm.buyCommissionRate" :min="0" :max="5" :step="0.005"
-                                 :precision="4" :controls="false" style="width: 160px"></el-input-number>
-                <span class="muted unit-tip">% ，0.025 = 万分之 2.5</span>
-            </el-form-item>
-            <el-form-item label="卖出佣金费率">
-                <el-input-number v-model="settingsForm.sellCommissionRate" :min="0" :max="5" :step="0.005"
-                                 :precision="4" :controls="false" style="width: 160px"></el-input-number>
-                <span class="muted unit-tip">%</span>
-            </el-form-item>
-            <el-form-item label="印花税率">
-                <el-input-number v-model="settingsForm.stampTaxRate" :min="0" :max="5" :step="0.01"
-                                 :precision="4" :controls="false" style="width: 160px"></el-input-number>
-                <span class="muted unit-tip">% ，仅卖出收取</span>
-            </el-form-item>
-            <el-form-item label="过户费率">
-                <el-input-number v-model="settingsForm.transferFeeRate" :min="0" :max="5" :step="0.001"
-                                 :precision="4" :controls="false" style="width: 160px"></el-input-number>
-                <span class="muted unit-tip">% ，买卖双向，计入「其他费用」</span>
-            </el-form-item>
-            <el-form-item label="最低佣金">
-                <el-input-number v-model="settingsForm.minCommission" :min="0" :max="1000" :step="1"
-                                 :precision="2" :controls="false" style="width: 160px"></el-input-number>
-                <span class="muted unit-tip">元 / 笔，佣金费率为 0 时不生效</span>
-            </el-form-item>
-            <el-form-item label="自动计算费用">
-                <el-switch v-model="settingsForm.autoFee"></el-switch>
-                <span class="muted unit-tip">开启后记交易时按上述费率自动填费用，仍可切换为手动</span>
-            </el-form-item>
-        </el-form>
+    <!-- 分红方案候选列表（自动获取），点「采用」把日期与每股派息带入上面的表单 -->
+    <el-dialog title="选择分红方案" :visible.sync="dividendPlanDialogVisible" width="860px"
+               append-to-body :close-on-click-modal="false">
+        <p class="muted" style="margin: 0 0 10px;">
+            {{ dividendForm.market }} · 最近 {{ dividendPlanItems.length }} 期候选方案，点击「采用」带入除权日、派息日、每股派息（如已有持仓会同时带入股数）。
+        </p>
+        <el-table :data="dividendPlanItems" size="small" border stripe max-height="420" empty-text="暂无可用的分红方案">
+            <el-table-column prop="reportDate" label="报告期" width="105"></el-table-column>
+            <el-table-column label="除权除息日" width="110">
+                <template slot-scope="scope">{{ scope.row.exDate || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="派息日" width="110">
+                <template slot-scope="scope">{{ scope.row.payDate || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="每股派息" width="120" align="right">
+                <template slot-scope="scope">{{ planPerShareText(scope.row) }}</template>
+            </el-table-column>
+            <el-table-column prop="planProfile" label="方案说明" min-width="200" show-overflow-tooltip></el-table-column>
+            <el-table-column prop="progress" label="实施进度" width="100"></el-table-column>
+            <el-table-column label="操作" width="72" align="center">
+                <template slot-scope="scope">
+                    <el-button type="text" size="mini" @click="applyDividendPlan(scope.row)">采用</el-button>
+                </template>
+            </el-table-column>
+        </el-table>
+        <p class="muted" style="margin: 10px 0 0;">{{ dividendPlanHint }}</p>
+        <span slot="footer">
+            <el-button size="small" @click="dividendPlanDialogVisible = false">关闭</el-button>
+        </span>
+    </el-dialog>
+
+    <!-- 费率设置对话框：按市场分组，ETF 走「基金」Tab，与股票费率独立 -->
+    <el-dialog title="费率设置" :visible.sync="settingsDialogVisible" width="580px" :close-on-click-modal="false">
+        <p class="muted" style="margin: 0 0 12px;">
+            每个市场单独一套费率：A 股收卖出印花税与双向过户费；ETF / 场内基金走「基金」Tab，免印花税、免过户费；港股印花税买卖双向。
+        </p>
+        <el-tabs v-model="settingsTab">
+            <el-tab-pane v-for="market in settingsTabs" :key="market" :label="market" :name="market">
+                <el-form v-if="settingsForms[market]" :model="settingsForms[market]" label-width="120px" size="small">
+                    <el-form-item label="买入佣金费率">
+                        <el-input-number v-model="settingsForms[market].buyCommissionRate" :min="0" :max="5"
+                                         :step="0.005" :precision="4" :controls="false" style="width: 160px"></el-input-number>
+                        <span class="muted unit-tip">% ，0.025 = 万分之 2.5</span>
+                    </el-form-item>
+                    <el-form-item label="卖出佣金费率">
+                        <el-input-number v-model="settingsForms[market].sellCommissionRate" :min="0" :max="5"
+                                         :step="0.005" :precision="4" :controls="false" style="width: 160px"></el-input-number>
+                        <span class="muted unit-tip">%</span>
+                    </el-form-item>
+                    <el-form-item label="印花税率">
+                        <el-input-number v-model="settingsForms[market].stampTaxRate" :min="0" :max="5"
+                                         :step="0.01" :precision="4" :controls="false" style="width: 160px"></el-input-number>
+                        <span class="muted unit-tip">% ，A 股仅卖出收取；ETF / 基金为 0</span>
+                    </el-form-item>
+                    <el-form-item label="过户费率">
+                        <el-input-number v-model="settingsForms[market].transferFeeRate" :min="0" :max="5"
+                                         :step="0.001" :precision="4" :controls="false" style="width: 160px"></el-input-number>
+                        <span class="muted unit-tip">% ，仅 A 股收取，计入「其他费用」</span>
+                    </el-form-item>
+                    <el-form-item label="最低佣金">
+                        <el-input-number v-model="settingsForms[market].minCommission" :min="0" :max="1000"
+                                         :step="1" :precision="2" :controls="false" style="width: 160px"></el-input-number>
+                        <span class="muted unit-tip">元 / 笔，佣金费率为 0 时不生效</span>
+                    </el-form-item>
+                </el-form>
+            </el-tab-pane>
+        </el-tabs>
+        <div class="fee-auto-switch" style="margin-top: 4px; padding-top: 12px; border-top: 1px solid #ebeef5;">
+            <el-switch v-model="settingsAutoFee"></el-switch>
+            <span class="muted">自动计算费用（对所有市场生效：记交易时按对应市场费率自动填费用，仍可切换为手动）</span>
+        </div>
         <span slot="footer">
             <el-button size="small" @click="settingsDialogVisible = false">取消</el-button>
             <el-button size="small" type="primary" :loading="settingsSaving" @click="saveSettings">保存</el-button>

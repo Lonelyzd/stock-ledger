@@ -350,11 +350,11 @@ public class PortfolioService {
 
     @Transactional
     public long createTrade(long userId, TradeRequest req) {
-        requireStock(userId, req.stockId());
+        Stock stock = requireStock(userId, req.stockId());
         String side = normalizeSide(req.side());
         checkDate(req.tradeDate(), "成交日期", true);
 
-        FeeSettingsService.FeeQuote fee = resolveFee(userId, req, side);
+        FeeSettingsService.FeeQuote fee = resolveFee(userId, req, side, stock.market());
         long id = repo.insertTrade(req.stockId(), req.tradeDate().trim(), side, req.price(),
                 req.quantity(), fee.commission(), fee.stampTax(), fee.transferFee(),
                 blankToNull(req.note()), now());
@@ -366,11 +366,11 @@ public class PortfolioService {
     public void updateTrade(long userId, long id, TradeRequest req) {
         Trade existing = repo.findTrade(userId, id)
                 .orElseThrow(() -> new ApiException(404, "交易记录不存在"));
-        requireStock(userId, req.stockId());
+        Stock stock = requireStock(userId, req.stockId());
         String side = normalizeSide(req.side());
         checkDate(req.tradeDate(), "成交日期", true);
 
-        FeeSettingsService.FeeQuote fee = resolveFee(userId, req, side);
+        FeeSettingsService.FeeQuote fee = resolveFee(userId, req, side, stock.market());
         int updated = repo.updateTrade(userId, id, req.stockId(), req.tradeDate().trim(), side, req.price(),
                 req.quantity(), fee.commission(), fee.stampTax(), fee.transferFee(),
                 blankToNull(req.note()));
@@ -390,20 +390,22 @@ public class PortfolioService {
     }
 
     /**
-     * 费用解析：任一费用未填写且账户开启了自动算费时，按用户费率试算后补齐；
+     * 费用解析：任一费用未填写且账户开启了自动算费时，按「股票所属市场」的费率试算后补齐；
      * 已填写的费用（手动录入或编辑回显）一律以填写值为准，便于个别券商的实际扣费为准。
+     *
+     * @param stockMarket 股票所属市场，决定使用哪一组费率（ETF/基金与股票彼此独立）
      */
-    private FeeSettingsService.FeeQuote resolveFee(long userId, TradeRequest req, String side) {
+    private FeeSettingsService.FeeQuote resolveFee(long userId, TradeRequest req, String side, String stockMarket) {
         boolean missing = req.commission() == null || req.stampTax() == null || req.otherFee() == null;
         if (!missing) {
             return new FeeSettingsService.FeeQuote(nz(req.commission()), nz(req.stampTax()), nz(req.otherFee()));
         }
-        UserSettings settings = feeSettings.effective(userId);
+        UserSettings settings = feeSettings.effective(userId, stockMarket);
         if (!settings.autoFee()) {
             return new FeeSettingsService.FeeQuote(nz(req.commission()), nz(req.stampTax()), nz(req.otherFee()));
         }
         BigDecimal amount = req.price().multiply(BigDecimal.valueOf(req.quantity()));
-        FeeSettingsService.FeeQuote quote = feeSettings.quote(settings, side, amount);
+        FeeSettingsService.FeeQuote quote = feeSettings.quote(settings, side, amount, stockMarket);
         return new FeeSettingsService.FeeQuote(
                 req.commission() != null ? nz(req.commission()) : quote.commission(),
                 req.stampTax() != null ? nz(req.stampTax()) : quote.stampTax(),

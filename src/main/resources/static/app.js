@@ -147,6 +147,7 @@
                 tradeEditingId: null,
                 tradeForm: {
                     stockId: null,
+                    market: 'A股',
                     side: 'buy',
                     tradeDate: todayString(),
                     price: null,
@@ -165,31 +166,36 @@
                     quantity: [{ required: true, message: '请填写数量', trigger: 'blur' }]
                 },
 
-                /* 账户级费率设置：费率为百分数，0.025 即万分之 2.5 */
+                /*
+                 * 账户级费率设置：按市场维度存储，key 为市场名（A股 / 基金 / 港股 ...）。
+                 * ETF 走「基金」这一组，与股票费率完全独立；费率为百分数，0.025 即万分之 2.5。
+                 */
                 settings: {
-                    buyCommissionRate: 0.025,
-                    sellCommissionRate: 0.025,
-                    stampTaxRate: 0.05,
-                    transferFeeRate: 0.001,
-                    minCommission: 5,
-                    autoFee: true
+                    'A股': {
+                        market: 'A股',
+                        buyCommissionRate: 0.025,
+                        sellCommissionRate: 0.025,
+                        stampTaxRate: 0.05,
+                        transferFeeRate: 0.001,
+                        minCommission: 5,
+                        autoFee: true
+                    }
                 },
                 settingsLoaded: false,
                 settingsDialogVisible: false,
                 settingsSaving: false,
-                settingsForm: {
-                    buyCommissionRate: 0.025,
-                    sellCommissionRate: 0.025,
-                    stampTaxRate: 0.05,
-                    transferFeeRate: 0.001,
-                    minCommission: 5,
-                    autoFee: true
-                },
+                /* 费率设置弹窗当前市场 Tab */
+                settingsTab: 'A股',
+                /* 弹窗内各市场的草稿表单，key 为市场名 */
+                settingsForms: {},
+                /* 底部共享的自动算费开关，对全部市场生效 */
+                settingsAutoFee: true,
 
                 dividendDialogVisible: false,
                 dividendEditingId: null,
                 dividendForm: {
                     stockId: null,
+                    market: 'A股',
                     exDate: null,
                     payDate: todayString(),
                     perShare: null,
@@ -202,7 +208,12 @@
                     payDate: [{ required: true, message: '请选择到账日期', trigger: 'change' }],
                     perShare: [{ required: true, message: '请填写每股分红', trigger: 'blur' }],
                     quantity: [{ required: true, message: '请填写股数', trigger: 'blur' }]
-                }
+                },
+                /* 分红方案自动获取：候选列表弹窗 */
+                dividendPlanDialogVisible: false,
+                dividendPlanLoading: false,
+                dividendPlanItems: [],
+                dividendPlanHint: ''
             };
         },
         watch: {
@@ -256,7 +267,7 @@
                 });
             },
             /* 当前下钻的股票；股票被删除或数据未加载时为 null */
-            /* 当前交易表单按账户费率试算的费用，仅用于录入时提示，保存时由后端重算 */
+            /* 当前交易表单按「该股票所属市场」的费率试算，ETF 与股票各用各的参数 */
             tradeEstimate: function () {
                 var form = this.tradeForm || {};
                 var price = toNumber(form.price);
@@ -264,7 +275,9 @@
                 if (!price || !quantity) {
                     return null;
                 }
-                var settings = this.settings || {};
+                var stock = form.stockId ? this.stockById(form.stockId) : null;
+                var market = this.feeMarket(form.market || (stock ? stock.market : ''));
+                var settings = this.feeSettingsFor(market);
                 var sell = form.side === 'sell';
                 var amount = price * quantity;
                 var rate = sell ? Number(settings.sellCommissionRate || 0) : Number(settings.buyCommissionRate || 0);
@@ -273,15 +286,36 @@
                 if (rate > 0 && commission < minCommission) {
                     commission = round2(minCommission);
                 }
-                var stampTax = sell ? round2(amount * Number(settings.stampTaxRate || 0) / 100) : 0;
-                var otherFee = round2(amount * Number(settings.transferFeeRate || 0) / 100);
+                /* 印花税：A 股仅卖出，港股买卖双向，ETF/基金、可转债、美股不收 */
+                var stampApplies = market === '港股' || (market === 'A股' && sell);
+                var stampTax = stampApplies ? round2(amount * Number(settings.stampTaxRate || 0) / 100) : 0;
+                /* 过户费：仅 A 股收取 */
+                var otherFee = market === 'A股' ? round2(amount * Number(settings.transferFeeRate || 0) / 100) : 0;
                 return {
                     amount: round2(amount),
+                    market: market,
                     commission: commission,
                     stampTax: stampTax,
                     otherFee: otherFee,
                     total: round2(commission + stampTax + otherFee)
                 };
+            },
+            /* 费率设置弹窗的市场 Tab：固定市场在前，用户已配置/持仓的自定义市场排后 */
+            settingsTabs: function () {
+                var tabs = [];
+                var self = this;
+                this.markets.forEach(function (market) {
+                    if (tabs.indexOf(market) < 0) {
+                        tabs.push(market);
+                    }
+                });
+                Object.keys(this.settings || {}).forEach(function (key) {
+                    var market = self.feeMarket(key);
+                    if (tabs.indexOf(market) < 0) {
+                        tabs.push(market);
+                    }
+                });
+                return tabs;
             },
             activeStock: function () {
                 if (this.activeStockId === null || this.activeStockId === undefined) {
@@ -442,47 +476,111 @@
                 });
             },
 
-            /* ---------- 费率设置 ---------- */
+            /* ---------- 费率设置（按市场维度） ---------- */
+            /* 市场归一化：ETF 别名统一归入「基金」，与后端保持同一口径 */
+            feeMarket: function (market) {
+                var value = (market === null || market === undefined) ? '' : String(market).trim();
+                if (!value) {
+                    return 'A股';
+                }
+                var upper = value.toUpperCase();
+                if (upper === 'ETF' || upper === 'ETF基金' || upper === 'LOF' || upper === 'LOF基金'
+                    || value === '场内基金') {
+                    return '基金';
+                }
+                return value;
+            },
+            feeSettingsFor: function (market) {
+                var key = this.feeMarket(market);
+                return this.settings[key] || this.settings['A股'] || {
+                    market: 'A股',
+                    buyCommissionRate: 0,
+                    sellCommissionRate: 0,
+                    stampTaxRate: 0,
+                    transferFeeRate: 0,
+                    minCommission: 0
+                };
+            },
+            feeFormFrom: function (settings) {
+                var source = settings || {};
+                return {
+                    buyCommissionRate: toNumber(source.buyCommissionRate) || 0,
+                    sellCommissionRate: toNumber(source.sellCommissionRate) || 0,
+                    stampTaxRate: toNumber(source.stampTaxRate) || 0,
+                    transferFeeRate: toNumber(source.transferFeeRate) || 0,
+                    minCommission: toNumber(source.minCommission) || 0,
+                    autoFee: source.autoFee !== false
+                };
+            },
+            normalizeSettingsMap: function (data) {
+                var map = {};
+                var source = (data && data.settings) ? data.settings : (data || {});
+                /* 兼容旧接口的单对象返回，统一归入 A 股，避免升级瞬间界面空白 */
+                if (source && source.buyCommissionRate !== undefined) {
+                    map['A股'] = this.feeFormFrom(source);
+                    map['A股'].market = 'A股';
+                    return map;
+                }
+                var self = this;
+                Object.keys(source || {}).forEach(function (key) {
+                    var item = source[key];
+                    if (!item || typeof item !== 'object') {
+                        return;
+                    }
+                    var market = self.feeMarket(item.market || key);
+                    var form = self.feeFormFrom(item);
+                    form.market = market;
+                    map[market] = form;
+                });
+                return map;
+            },
             loadSettings: function () {
                 var self = this;
                 return request('/api/settings').then(function (data) {
-                    self.settings = {
-                        buyCommissionRate: toNumber(data.buyCommissionRate),
-                        sellCommissionRate: toNumber(data.sellCommissionRate),
-                        stampTaxRate: toNumber(data.stampTaxRate),
-                        transferFeeRate: toNumber(data.transferFeeRate),
-                        minCommission: toNumber(data.minCommission),
-                        autoFee: !!data.autoFee
-                    };
+                    self.settings = self.normalizeSettingsMap(data);
                     self.settingsLoaded = true;
                 }).catch(function () {
                     // 设置读取失败不阻塞主流程，交易弹窗会退回手动填费用
                 });
             },
             openSettings: function () {
-                var settings = this.settings || {};
-                this.settingsForm = {
-                    buyCommissionRate: toNumber(settings.buyCommissionRate) || 0,
-                    sellCommissionRate: toNumber(settings.sellCommissionRate) || 0,
-                    stampTaxRate: toNumber(settings.stampTaxRate) || 0,
-                    transferFeeRate: toNumber(settings.transferFeeRate) || 0,
-                    minCommission: toNumber(settings.minCommission) || 0,
-                    autoFee: !!settings.autoFee
-                };
+                var forms = {};
+                var autoFee = true;
+                this.settingsTabs.forEach(function (market) {
+                    var settings = this.feeSettingsFor(market);
+                    forms[market] = this.feeFormFrom(settings);
+                    if (market === this.settingsTab) {
+                        autoFee = settings.autoFee !== false;
+                    }
+                }, this);
+                this.settingsForms = forms;
+                this.settingsAutoFee = autoFee;
                 this.settingsDialogVisible = true;
             },
             saveSettings: function () {
                 var self = this;
-                self.settingsSaving = true;
-                request('/api/settings', { method: 'PUT', body: self.settingsForm }).then(function (data) {
-                    self.settings = {
-                        buyCommissionRate: toNumber(data.buyCommissionRate),
-                        sellCommissionRate: toNumber(data.sellCommissionRate),
-                        stampTaxRate: toNumber(data.stampTaxRate),
-                        transferFeeRate: toNumber(data.transferFeeRate),
-                        minCommission: toNumber(data.minCommission),
-                        autoFee: !!data.autoFee
+                if (!self.settingsTabs.length) {
+                    return;
+                }
+                var payloads = self.settingsTabs.map(function (market) {
+                    var form = self.settingsForms[market] || {};
+                    return {
+                        market: market,
+                        buyCommissionRate: toNumber(form.buyCommissionRate),
+                        sellCommissionRate: toNumber(form.sellCommissionRate),
+                        stampTaxRate: toNumber(form.stampTaxRate),
+                        transferFeeRate: toNumber(form.transferFeeRate),
+                        minCommission: toNumber(form.minCommission),
+                        autoFee: !!self.settingsAutoFee
                     };
+                });
+                self.settingsSaving = true;
+                Promise.all(payloads.map(function (payload) {
+                    return request('/api/settings', { method: 'PUT', body: payload });
+                })).then(function () {
+                    return request('/api/settings');
+                }).then(function (data) {
+                    self.settings = self.normalizeSettingsMap(data);
                     self.settingsDialogVisible = false;
                     self.$message.success('费率设置已保存');
                 }).catch(function (error) {
@@ -839,9 +937,13 @@
             /* ---------- 交易 ---------- */
             openTradeDialog: function (row, stockId, side) {
                 var self = this;
+                var targetStock = self.stockById(row ? row.stockId : stockId);
+                var market = self.feeMarket(targetStock ? targetStock.market : 'A股');
                 self.tradeEditingId = row ? row.id : null;
                 self.tradeForm = {
                     stockId: row ? row.stockId : (stockId || null),
+                    /* 费用试算与后端一致：按该股票所属市场取费率，ETF 用「基金」这一组 */
+                    market: market,
                     side: row ? row.side : (side || 'buy'),
                     tradeDate: row ? row.tradeDate : todayString(),
                     price: row ? toNumber(row.price) : null,
@@ -850,7 +952,7 @@
                     stampTax: row ? (toNumber(row.stampTax) || 0) : 0,
                     otherFee: row ? (toNumber(row.otherFee) || 0) : 0,
                     /* 编辑已有记录时默认手动模式，避免重算覆盖券商实际扣费 */
-                    autoFee: row ? false : !!this.settings.autoFee,
+                    autoFee: row ? false : self.feeSettingsFor(market).autoFee !== false,
                     note: row ? (row.note || '') : ''
                 };
                 self.tradeDialogVisible = true;
@@ -859,6 +961,11 @@
                         self.$refs.tradeForm.clearValidate();
                     }
                 });
+            },
+            /* 交易弹窗内切换股票时同步市场，保证试算用的是该股票对应的费率 */
+            onTradeStockChange: function (stockId) {
+                var stock = this.stockById(stockId);
+                this.tradeForm.market = this.feeMarket(stock ? stock.market : 'A股');
             },
             submitTrade: function () {
                 var self = this;
@@ -914,9 +1021,12 @@
             /* ---------- 分红 ---------- */
             openDividendDialog: function (row, presetStock) {
                 var self = this;
+                var targetStock = self.stockById(row ? row.stockId : (presetStock ? presetStock.id : null));
                 self.dividendEditingId = row ? row.id : null;
                 self.dividendForm = {
                     stockId: row ? row.stockId : (presetStock ? presetStock.id : null),
+                    /* 透传股票所属市场，供弹窗展示与后续口径判断（分红扣税按市场规则区分） */
+                    market: self.feeMarket(targetStock ? targetStock.market : (presetStock ? presetStock.market : 'A股')),
                     exDate: row ? row.exDate : null,
                     payDate: row ? row.payDate : todayString(),
                     perShare: row ? toNumber(row.perShare) : null,
@@ -925,6 +1035,9 @@
                     note: row ? (row.note || '') : ''
                 };
                 self.dividendDialogVisible = true;
+                self.dividendPlanDialogVisible = false;
+                self.dividendPlanItems = [];
+                self.dividendPlanHint = '';
                 self.$nextTick(function () {
                     if (self.$refs.dividendForm) {
                         self.$refs.dividendForm.clearValidate();
@@ -933,9 +1046,68 @@
             },
             onDividendStockChange: function (stockId) {
                 var stock = this.stockById(stockId);
+                if (stock) {
+                    this.dividendForm.market = this.feeMarket(stock.market);
+                }
                 if (stock && stock.quantity > 0 && !this.dividendForm.quantity) {
                     this.dividendForm.quantity = stock.quantity;
                 }
+            },
+            /* 从后端拉取最近若干期分红方案；无数据 / 不支持的市场只提示，不阻塞手动填写 */
+            fetchDividendPlans: function () {
+                var self = this;
+                if (!self.dividendForm.stockId) {
+                    self.$message.warning('请先选择股票');
+                    return;
+                }
+                self.dividendPlanLoading = true;
+                request('/api/dividends/plans?stockId=' + encodeURIComponent(self.dividendForm.stockId) + '&limit=8')
+                    .then(function (data) {
+                        if (!data || !data.available || !data.items || !data.items.length) {
+                            self.dividendPlanDialogVisible = false;
+                            self.$message.warning((data && data.message) || '暂未查询到该股票的分红方案，请手动填写');
+                            return;
+                        }
+                        self.dividendPlanItems = data.items;
+                        self.dividendPlanHint = '数据来源：东方财富公开数据，仅供参考；采用后仍可手动修改。';
+                        self.dividendPlanDialogVisible = true;
+                    })
+                    .catch(function (error) {
+                        self.dividendPlanDialogVisible = false;
+                        self.$message.warning('分红方案获取失败，请手动填写：' + (error.message || error));
+                    })
+                    .then(function () {
+                        self.dividendPlanLoading = false;
+                    });
+            },
+            /* 采用某条候选方案：仅带入表单，所有字段仍可手动修改 */
+            applyDividendPlan: function (plan) {
+                var self = this;
+                if (!plan) {
+                    return;
+                }
+                if (plan.exDate) {
+                    self.dividendForm.exDate = plan.exDate;
+                }
+                if (plan.payDate) {
+                    self.dividendForm.payDate = plan.payDate;
+                }
+                var perShare = toNumber(plan.perShare);
+                if (perShare !== null) {
+                    self.dividendForm.perShare = perShare;
+                }
+                var stock = self.stockById(self.dividendForm.stockId);
+                if (stock && stock.quantity > 0) {
+                    self.dividendForm.quantity = stock.quantity;
+                }
+                self.dividendPlanDialogVisible = false;
+                self.$message.success('已带入分红方案，可继续手动修改');
+            },
+            planPerShareText: function (plan) {
+                if (!plan || plan.perShare === null || plan.perShare === undefined) {
+                    return '—';
+                }
+                return plan.perShare + (plan.currency ? ' ' + plan.currency : '');
             },
             submitDividend: function () {
                 var self = this;

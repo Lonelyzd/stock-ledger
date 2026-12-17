@@ -55,15 +55,19 @@ CREATE TABLE IF NOT EXISTS dividends (
 
 CREATE INDEX IF NOT EXISTS idx_dividends_stock ON dividends(stock_id, pay_date, id);
 
--- 每用户费用参数。费率列统一以「百分比」存储：0.025 = 万分之 2.5。
--- 没有记录时服务端回落默认值，不单独插入初始化行。
+-- 每用户、每市场的费用参数：ETF（基金）与股票的费率彼此独立。
+-- 费率列统一以「百分比」存储：0.025 = 万分之 2.5。
+-- 同一用户的同一市场只有一条记录，UNIQUE (user_id, market) 同时作为 UPSERT 的冲突目标。
+-- 没有记录时服务端按市场回落默认值，不单独插入初始化行。
 CREATE TABLE IF NOT EXISTS user_settings (
-    user_id              INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    user_id              INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    market               TEXT    NOT NULL DEFAULT 'A股',
     buy_commission_rate  REAL    NOT NULL DEFAULT 0.025,
     sell_commission_rate REAL    NOT NULL DEFAULT 0.025,
     stamp_tax_rate       REAL    NOT NULL DEFAULT 0.05,
     transfer_fee_rate    REAL    NOT NULL DEFAULT 0.001,
     min_commission       REAL    NOT NULL DEFAULT 5,
     auto_fee             INTEGER NOT NULL DEFAULT 1,
-    updated_at           TEXT    NOT NULL
+    updated_at           TEXT    NOT NULL,
+    UNIQUE (user_id, market)
 );

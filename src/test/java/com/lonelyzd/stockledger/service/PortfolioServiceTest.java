@@ -44,8 +44,9 @@ class PortfolioServiceTest {
         }
     };
     private final UserSettingsRepository settingsRepo = mock(UserSettingsRepository.class);
-    /** 费率设置默认走服务端默认值（未配置过），单测不落库。 */
-    private final FeeSettingsService feeSettings = new FeeSettingsService(settingsRepo);
+    /** 费率设置默认走服务端默认值（未配置过），单测不落库；JdbcTemplate 仅用于查询持仓市场，mock 即可。 */
+    private final FeeSettingsService feeSettings =
+            new FeeSettingsService(mock(org.springframework.jdbc.core.JdbcTemplate.class), settingsRepo);
     private final PortfolioService service = new PortfolioService(repo, quotes, feeSettings);
 
     private static Stock stock(BigDecimal currentPrice) {
