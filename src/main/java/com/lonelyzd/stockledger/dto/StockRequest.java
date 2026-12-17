@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 public record StockRequest(
         @NotBlank(message = "股票代码不能为空")
@@ -28,5 +29,8 @@ public record StockRequest(
         String priceDate,
 
         @Size(max = 500, message = "备注过长")
-        String note) {
+        String note,
+
+        @Size(max = 8, message = "标签最多 8 个")
+        List<@Size(max = 16, message = "单个标签最长 16 个字符") String> tags) {
 }

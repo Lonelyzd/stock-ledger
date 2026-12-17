@@ -34,12 +34,18 @@ public class SchemaMigration implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
         try (Connection conn = dataSource.getConnection()) {
-            if (hasColumn(conn, "stocks", "user_id")) {
-                ensureUserIndex(conn);
-                return;
+            if (!hasColumn(conn, "stocks", "user_id")) {
+                rebuildStocksTable(conn);
+                log.info("数据库升级完成：stocks 表已加入 user_id，唯一约束改为 (user_id, code, market)");
             }
-            rebuildStocksTable(conn);
-            log.info("数据库升级完成：stocks 表已加入 user_id，唯一约束改为 (user_id, code, market)");
+            ensureUserIndex(conn);
+            // 16 版新增的标签列，旧库用 ALTER 增量补上，无需重建表
+            if (!hasColumn(conn, "stocks", "tags")) {
+                try (Statement st = conn.createStatement()) {
+                    st.execute("ALTER TABLE stocks ADD COLUMN tags TEXT");
+                }
+                log.info("数据库升级完成：stocks 表已加入 tags 列");
+            }
         } catch (SQLException ex) {
             log.error("数据库升级失败，请备份 data 目录后手动处理", ex);
         }

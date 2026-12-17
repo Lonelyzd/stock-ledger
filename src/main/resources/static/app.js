@@ -98,6 +98,7 @@
                 trades: [],
                 dividends: [],
                 activeTab: 'holdings',
+                tagFilter: [],
                 markets: ['A股', '港股', '美股', '基金', '可转债', '其他'],
 
                 stockDialogVisible: false,
@@ -113,7 +114,8 @@
                     currency: 'CNY',
                     currentPrice: null,
                     priceDate: null,
-                    note: ''
+                    note: '',
+                    tags: []
                 },
                 stockRules: {
                     code: [{ required: true, message: '请填写股票代码', trigger: 'blur' }],
@@ -160,9 +162,55 @@
                 }
             };
         },
+        watch: {
+            /* 股票被改名 / 删除后，清掉已经不存在的筛选标签，避免停在空结果上 */
+            autoTagsInvalid: function () {
+                var available = this.allTags;
+                var kept = this.tagFilter.filter(function (tag) {
+                    return available.indexOf(tag) >= 0;
+                });
+                if (kept.length !== this.tagFilter.length) {
+                    this.tagFilter = kept;
+                }
+            }
+        },
         computed: {
             hasStocks: function () {
                 return this.stocks.length > 0;
+            },
+            /* 所有已用过的标签，去重后按出现次数排序，供筛选与候选复用 */
+            allTags: function () {
+                var counter = {};
+                var order = [];
+                this.stocks.forEach(function (stock) {
+                    (stock.tags || []).forEach(function (tag) {
+                        if (counter[tag] === undefined) {
+                            counter[tag] = 0;
+                            order.push(tag);
+                        }
+                        counter[tag] += 1;
+                    });
+                });
+                return order.sort(function (a, b) {
+                    return counter[b] - counter[a] || a.localeCompare(b, 'zh-CN');
+                });
+            },
+            /* 仅用于触发上面 watch 的派生值，不参与渲染 */
+            autoTagsInvalid: function () {
+                return this.allTags.join('|');
+            },
+            /* 持仓表只展示命中筛选标签的股票；多个标签之间是「或」的关系 */
+            visibleStocks: function () {
+                var selected = this.tagFilter || [];
+                if (!selected.length) {
+                    return this.stocks;
+                }
+                return this.stocks.filter(function (stock) {
+                    var tags = stock.tags || [];
+                    return selected.some(function (tag) {
+                        return tags.indexOf(tag) >= 0;
+                    });
+                });
             }
         },
         created: function () {
@@ -452,7 +500,8 @@
                     currency: row ? row.currency : 'CNY',
                     currentPrice: row ? toNumber(row.currentPrice) : null,
                     priceDate: row ? row.priceDate : null,
-                    note: row ? (row.note || '') : ''
+                    note: row ? (row.note || '') : '',
+                    tags: row && row.tags ? row.tags.slice() : []
                 };
                 self.stockDialogVisible = true;
                 self.$nextTick(function () {
@@ -516,6 +565,15 @@
                     self.fetchStockQuote();
                 }
             },
+            /* 点表格里的标签即切换筛选，再点一次取消 */
+            filterByTag: function (tag) {
+                var index = this.tagFilter.indexOf(tag);
+                if (index >= 0) {
+                    this.tagFilter.splice(index, 1);
+                } else {
+                    this.tagFilter.push(tag);
+                }
+            },
             submitStock: function () {
                 var self = this;
                 self.$refs.stockForm.validate(function (valid) {
@@ -529,7 +587,8 @@
                         currency: self.stockForm.currency,
                         currentPrice: optionalNumber(self.stockForm.currentPrice),
                         priceDate: emptyToNull(self.stockForm.priceDate),
-                        note: emptyToNull(self.stockForm.note)
+                        note: emptyToNull(self.stockForm.note),
+                        tags: self.stockForm.tags || []
                     };
                     self.saving = true;
                     var promise = self.stockEditingId

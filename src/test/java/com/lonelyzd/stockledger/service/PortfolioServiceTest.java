@@ -46,7 +46,7 @@ class PortfolioServiceTest {
 
     private static Stock stock(BigDecimal currentPrice) {
         return new Stock(1L, "600519", "贵州茅台", "A股", "CNY", currentPrice,
-                currentPrice == null ? null : "2026-12-17", null, "2026-01-01 09:00:00");
+                currentPrice == null ? null : "2026-12-17", null, "白酒,核心", "2026-01-01 09:00:00");
     }
 
     private static Trade trade(long id, String side, String price, long quantity,
@@ -130,9 +130,9 @@ class PortfolioServiceTest {
     @DisplayName("汇总按币种分组，不做汇率折算")
     void summaryGroupsByCurrency() {
         Stock cny = new Stock(1L, "600519", "贵州茅台", "A股", "CNY", new BigDecimal("13"),
-                "2026-12-17", null, null);
+                "2026-12-17", null, null, null);
         Stock usd = new Stock(2L, "AAPL", "Apple", "美股", "USD", new BigDecimal("200"),
-                "2026-12-17", null, null);
+                "2026-12-17", null, null, null);
         Trade buyCny = new Trade(1L, 1L, "2026-01-06", "buy", new BigDecimal("10"), 100,
                 BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, null);
         Trade buyUsd = new Trade(2L, 2L, "2026-01-06", "buy", new BigDecimal("150"), 10,

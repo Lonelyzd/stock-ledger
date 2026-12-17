@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS stocks (
     current_price REAL,
     price_date    TEXT,
     note          TEXT,
+    tags          TEXT,
     created_at    TEXT    NOT NULL,
     UNIQUE (user_id, code, market)
 );

@@ -128,15 +128,23 @@
         <el-card shadow="never" class="content-card">
             <el-tabs v-model="activeTab">
                 <el-tab-pane name="holdings">
-                    <span slot="label">持仓<span class="tab-count">{{ stocks.length }}</span></span>
+                    <span slot="label">持仓<span class="tab-count">{{ visibleStocks.length }}</span></span>
                     <div class="toolbar">
                         <el-button type="primary" size="small" icon="el-icon-plus" @click="openStockDialog()">添加股票</el-button>
                         <el-button size="small" icon="el-icon-plus" @click="openTradeDialog()">记一笔交易</el-button>
                         <el-button size="small" icon="el-icon-refresh" :loading="priceRefreshing" @click="refreshPrices()">刷新现价</el-button>
-                        <span class="muted toolbar-tip">现价自动从行情接口获取，也可在表格中手动覆盖；未填现价时，市值按持仓成本计算。</span>
+                        <el-select v-model="tagFilter" multiple collapse-tags clearable size="small"
+                                   class="tag-filter" placeholder="按标签筛选" :disabled="!allTags.length">
+                            <el-option v-for="tag in allTags" :key="tag" :label="tag" :value="tag"></el-option>
+                        </el-select>
+                        <span class="muted toolbar-tip" v-if="!tagFilter.length">现价自动从行情接口获取，也可在表格中手动覆盖；未填现价时，市值按持仓成本计算。</span>
+                        <span class="muted toolbar-tip" v-else>已按标签筛选：显示 {{ visibleStocks.length }} / {{ stocks.length }} 只
+                            <el-button type="text" size="mini" @click="tagFilter = []">清空筛选</el-button>
+                        </span>
                     </div>
-                    <el-table :data="stocks" v-loading="loading" size="small" border stripe
-                              empty-text="暂无股票，点击「添加股票」开始" class="data-table">
+                    <el-table :data="visibleStocks" v-loading="loading" size="small" border stripe
+                              :empty-text="tagFilter.length ? '当前标签下没有股票' : '暂无股票，点击「添加股票」开始'"
+                              class="data-table">
                         <el-table-column label="股票" min-width="200" fixed="left">
                             <template slot-scope="scope">
                                 <div class="stock-cell">
@@ -145,6 +153,13 @@
                                     <el-tag size="mini" type="info" disable-transitions>{{ scope.row.market }}</el-tag>
                                     <el-tag size="mini" type="success" disable-transitions v-if="!scope.row.hasOpenPosition">已清仓</el-tag>
                                 </div>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="标签" width="170">
+                            <template slot-scope="scope">
+                                <span v-if="!scope.row.tags || !scope.row.tags.length" class="muted">—</span>
+                                <el-tag v-for="tag in scope.row.tags" :key="tag" size="mini" disable-transitions
+                                        class="tag-chip" @click.native="filterByTag(tag)">{{ tag }}</el-tag>
                             </template>
                         </el-table-column>
                         <el-table-column label="现价" width="120" align="right">
@@ -364,6 +379,14 @@
             <el-form-item label="价格日期">
                 <el-date-picker v-model="stockForm.priceDate" type="date" value-format="yyyy-MM-dd"
                                 placeholder="默认今天" style="width: 100%"></el-date-picker>
+            </el-form-item>
+            <el-form-item label="标签">
+                <el-select v-model="stockForm.tags" multiple filterable allow-create default-first-option
+                           collapse-tags placeholder="选择已有标签或输入后回车新建" style="width: 100%"
+                           no-data-text="输入标签后按回车创建">
+                    <el-option v-for="tag in allTags" :key="tag" :label="tag" :value="tag"></el-option>
+                </el-select>
+                <div class="muted quote-tip">用于分组筛选，如 白酒、新能源、长期持有；最多 8 个，单个不超过 16 字</div>
             </el-form-item>
             <el-form-item label="备注">
                 <el-input v-model="stockForm.note" type="textarea" :rows="2" maxlength="500" show-word-limit></el-input>

@@ -19,7 +19,8 @@ public record ImportPayload(
             String currency,
             BigDecimal currentPrice,
             String priceDate,
-            String note) {
+            String note,
+            List<String> tags) {
     }
 
     public record TradeRow(

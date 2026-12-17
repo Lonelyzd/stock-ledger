@@ -20,7 +20,7 @@ import java.util.Optional;
 public class PortfolioRepository {
 
     private static final String STOCK_COLUMNS =
-            "id, code, name, market, currency, current_price, price_date, note, created_at";
+            "id, code, name, market, currency, current_price, price_date, note, tags, created_at";
     private static final String TRADE_COLUMNS =
             "t.id, t.stock_id, t.trade_date, t.side, t.price, t.quantity, t.commission, "
                     + "t.stamp_tax, t.other_fee, t.note, t.created_at";
@@ -52,6 +52,7 @@ public class PortfolioRepository {
             decimal(rs, "current_price"),
             rs.getString("price_date"),
             rs.getString("note"),
+            rs.getString("tags"),
             rs.getString("created_at"));
 
     private static final RowMapper<Trade> TRADE_MAPPER = (rs, rowNum) -> new Trade(
@@ -99,20 +100,22 @@ public class PortfolioRepository {
     }
 
     public long insertStock(long userId, String code, String name, String market, String currency,
-                            BigDecimal currentPrice, String priceDate, String note, String createdAt) {
+                            BigDecimal currentPrice, String priceDate, String note, String tags,
+                            String createdAt) {
         Long id = jdbc.queryForObject(
                 "INSERT INTO stocks (user_id, code, name, market, currency, current_price, price_date, "
-                        + "note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
-                Long.class, userId, code, name, market, currency, currentPrice, priceDate, note, createdAt);
+                        + "note, tags, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                Long.class, userId, code, name, market, currency, currentPrice, priceDate, note, tags,
+                createdAt);
         return id == null ? 0L : id;
     }
 
     public int updateStock(long userId, long id, String code, String name, String market, String currency,
-                           BigDecimal currentPrice, String priceDate, String note) {
+                           BigDecimal currentPrice, String priceDate, String note, String tags) {
         return jdbc.update(
                 "UPDATE stocks SET code = ?, name = ?, market = ?, currency = ?, "
-                        + "current_price = ?, price_date = ?, note = ? WHERE id = ? AND user_id = ?",
-                code, name, market, currency, currentPrice, priceDate, note, id, userId);
+                        + "current_price = ?, price_date = ?, note = ?, tags = ? WHERE id = ? AND user_id = ?",
+                code, name, market, currency, currentPrice, priceDate, note, tags, id, userId);
     }
 
     public int updateStockPrice(long userId, long id, BigDecimal price, String priceDate) {

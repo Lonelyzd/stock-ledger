@@ -446,3 +446,16 @@ body {
     line-height: normal;
     padding: 6px 12px;
 }
+
+.tag-filter {
+    width: 200px;
+}
+
+.tag-chip {
+    margin: 2px 4px 2px 0;
+    cursor: pointer;
+}
+
+.tag-chip:hover {
+    opacity: 0.8;
+}

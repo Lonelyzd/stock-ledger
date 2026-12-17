@@ -39,6 +39,9 @@ public class PortfolioService {
     private static final BigDecimal ZERO = BigDecimal.ZERO;
     private static final String SIDE_BUY = "buy";
     private static final String SIDE_SELL = "sell";
+    private static final int MAX_TAGS = 8;
+    private static final int MAX_TAG_LENGTH = 16;
+    private static final String TAG_SEPARATOR = ",";
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final PortfolioRepository repo;
@@ -140,6 +143,7 @@ public class PortfolioService {
                 stock.name(),
                 stock.market(),
                 stock.currency(),
+                splitTags(stock.tags()),
                 normalizePrice(stock.currentPrice()),
                 stock.priceDate(),
                 qty.longValue(),
@@ -249,7 +253,7 @@ public class PortfolioService {
         checkDate(priceDate, "价格日期", false);
 
         return repo.insertStock(userId, code, name, market, currency, price, priceDate,
-                blankToNull(req.note()), now());
+                blankToNull(req.note()), joinTags(req.tags()), now());
     }
 
     @Transactional
@@ -277,7 +281,7 @@ public class PortfolioService {
         checkDate(priceDate, "价格日期", false);
 
         int updated = repo.updateStock(userId, id, code, name, market, currency, price, priceDate,
-                blankToNull(req.note()));
+                blankToNull(req.note()), joinTags(req.tags()));
         if (updated == 0) {
             throw new ApiException(404, "股票不存在");
         }
@@ -416,7 +420,7 @@ public class PortfolioService {
     public ImportPayload exportPayload(long userId) {
         List<ImportPayload.StockRow> stocks = repo.findAllStocks(userId).stream()
                 .map(s -> new ImportPayload.StockRow(s.id(), s.code(), s.name(), s.market(),
-                        s.currency(), s.currentPrice(), s.priceDate(), s.note()))
+                        s.currency(), s.currentPrice(), s.priceDate(), s.note(), splitTags(s.tags())))
                 .toList();
         List<ImportPayload.TradeRow> trades = repo.findAllTrades(userId).stream()
                 .map(t -> new ImportPayload.TradeRow(t.stockId(), t.tradeDate(), t.side(), t.price(),
@@ -454,7 +458,7 @@ public class PortfolioService {
                 } else {
                     long newId = repo.insertStock(userId, row.code().trim(), row.name().trim(), market,
                             currency, row.currentPrice(), blankToNull(row.priceDate()),
-                            blankToNull(row.note()), now());
+                            blankToNull(row.note()), joinTags(row.tags()), now());
                     if (row.id() != null) {
                         idMap.put(row.id(), newId);
                     }
@@ -514,6 +518,57 @@ public class PortfolioService {
 
     private static <T> List<T> safe(List<T> list) {
         return list == null ? List.of() : list;
+    }
+
+    /** 标签落库：去空白、去重（忽略大小写）、丢非法字符，最多 8 个，空列表存 null。 */
+    static String joinTags(List<String> tags) {
+        if (tags == null || tags.isEmpty()) {
+            return null;
+        }
+        List<String> cleaned = new ArrayList<>();
+        for (String raw : tags) {
+            String tag = normalizeTag(raw);
+            if (tag == null) {
+                continue;
+            }
+            boolean duplicated = cleaned.stream().anyMatch(existing -> existing.equalsIgnoreCase(tag));
+            if (!duplicated) {
+                cleaned.add(tag);
+            }
+            if (cleaned.size() >= MAX_TAGS) {
+                break;
+            }
+        }
+        return cleaned.isEmpty() ? null : String.join(TAG_SEPARATOR, cleaned);
+    }
+
+    static List<String> splitTags(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        List<String> result = new ArrayList<>();
+        for (String part : raw.split(TAG_SEPARATOR)) {
+            String tag = normalizeTag(part);
+            if (tag != null && result.stream().noneMatch(existing -> existing.equalsIgnoreCase(tag))) {
+                result.add(tag);
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    private static String normalizeTag(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        // 逗号是分隔符，不能留在标签里；换行、制表等空白统一压成单个空格
+        String tag = raw.replace(',', ' ').replace('，', ' ').replaceAll("\\s+", " ").trim();
+        if (tag.isEmpty()) {
+            return null;
+        }
+        if (tag.length() > MAX_TAG_LENGTH) {
+            tag = tag.substring(0, MAX_TAG_LENGTH).trim();
+        }
+        return tag.isEmpty() ? null : tag;
     }
 
     // ==================== 工具方法 ====================

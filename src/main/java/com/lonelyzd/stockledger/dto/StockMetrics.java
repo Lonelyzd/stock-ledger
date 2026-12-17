@@ -1,6 +1,7 @@
 package com.lonelyzd.stockledger.dto;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 /**
  * 单只股票的持仓与收益指标。金额均为原币种，保留 2 位小数。
@@ -11,6 +12,7 @@ public record StockMetrics(
         String name,
         String market,
         String currency,
+        List<String> tags,
         BigDecimal currentPrice,
         String priceDate,
         long quantity,
