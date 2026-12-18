@@ -53,7 +53,8 @@ class AccountIsolationTest {
         UserRepository users = new UserRepository(jdbc);
         this.auth = new AuthService(users);
         this.portfolio = new PortfolioService(new PortfolioRepository(jdbc), offlineQuotes(),
-                new FeeSettingsService(jdbc, new UserSettingsRepository(jdbc)));
+                new FeeSettingsService(jdbc, new UserSettingsRepository(jdbc)),
+                new com.lonelyzd.stockledger.repo.UserPrefsRepository(jdbc));
     }
 
     /** 集成测试不联外网：行情一律取不到，验证降级后仍能正常记账。 */

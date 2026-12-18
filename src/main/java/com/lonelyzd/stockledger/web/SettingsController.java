@@ -1,7 +1,10 @@
 package com.lonelyzd.stockledger.web;
 
+import com.lonelyzd.stockledger.domain.CostBasis;
 import com.lonelyzd.stockledger.domain.UserSettings;
+import com.lonelyzd.stockledger.dto.CostBasisRequest;
 import com.lonelyzd.stockledger.dto.SettingsRequest;
+import com.lonelyzd.stockledger.repo.UserPrefsRepository;
 import com.lonelyzd.stockledger.service.FeeSettingsService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -12,6 +15,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -20,10 +25,14 @@ import java.util.Map;
 @RequestMapping("/api/settings")
 public class SettingsController {
 
-    private final FeeSettingsService service;
+    private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    public SettingsController(FeeSettingsService service) {
+    private final FeeSettingsService service;
+    private final UserPrefsRepository userPrefs;
+
+    public SettingsController(FeeSettingsService service, UserPrefsRepository userPrefs) {
         this.service = service;
+        this.userPrefs = userPrefs;
     }
 
     /**
@@ -43,6 +52,7 @@ public class SettingsController {
         body.put("defaultMarket", FeeSettingsService.DEFAULT_MARKET);
         body.put("markets", new ArrayList<>(all.keySet()));
         body.put("settings", settings);
+        body.put("costBasis", userPrefs.costBasis(userId).code());
         return body;
     }
 
@@ -51,6 +61,18 @@ public class SettingsController {
     public Map<String, Object> save(@RequestAttribute("userId") long userId,
                                     @Valid @RequestBody SettingsRequest request) {
         return toMap(service.save(userId, request));
+    }
+
+    /** 成本口径为用户级设置，与市场无关；返回保存后的口径，便于前端直接回填。 */
+    @PutMapping("/cost-basis")
+    public Map<String, Object> saveCostBasis(@RequestAttribute("userId") long userId,
+                                             @Valid @RequestBody CostBasisRequest request) {
+        CostBasis basis = request.toBasis();
+        userPrefs.saveCostBasis(userId, basis, LocalDateTime.now().format(TIMESTAMP));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("costBasis", basis.code());
+        body.put("costBasisLabel", basis.label());
+        return body;
     }
 
     private static Map<String, Object> toMap(UserSettings settings) {

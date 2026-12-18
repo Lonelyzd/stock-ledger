@@ -1,5 +1,6 @@
 package com.lonelyzd.stockledger.service;
 
+import com.lonelyzd.stockledger.domain.CostBasis;
 import com.lonelyzd.stockledger.domain.Dividend;
 import com.lonelyzd.stockledger.domain.Stock;
 import com.lonelyzd.stockledger.domain.Trade;
@@ -7,6 +8,7 @@ import com.lonelyzd.stockledger.dto.PortfolioResponse;
 import com.lonelyzd.stockledger.dto.StockMetrics;
 import com.lonelyzd.stockledger.dto.Quote;
 import com.lonelyzd.stockledger.repo.PortfolioRepository;
+import com.lonelyzd.stockledger.repo.UserPrefsRepository;
 import com.lonelyzd.stockledger.repo.UserSettingsRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -47,7 +49,13 @@ class PortfolioServiceTest {
     /** 费率设置默认走服务端默认值（未配置过），单测不落库；JdbcTemplate 仅用于查询持仓市场，mock 即可。 */
     private final FeeSettingsService feeSettings =
             new FeeSettingsService(mock(org.springframework.jdbc.core.JdbcTemplate.class), settingsRepo);
-    private final PortfolioService service = new PortfolioService(repo, quotes, feeSettings);
+    /** 成本口径默认加权平均；摊薄相关用例在方法内改成对应口径。 */
+    private final UserPrefsRepository prefs = mock(UserPrefsRepository.class);
+    private final PortfolioService service = new PortfolioService(repo, quotes, feeSettings, prefs);
+
+    {
+        when(prefs.costBasis(USER)).thenReturn(CostBasis.AVERAGE);
+    }
 
     private static Stock stock(BigDecimal currentPrice) {
         return new Stock(1L, "600519", "贵州茅台", "A股", "CNY", currentPrice,
@@ -156,5 +164,64 @@ class PortfolioServiceTest {
         assertEquals("USD", response.summary().get(1).currency());
         assertEquals(new BigDecimal("2000.00"), response.summary().get(1).marketValue());
         assertEquals(2, response.summary().get(0).stockCount() + response.summary().get(1).stockCount());
+    }
+
+    @Test
+    @DisplayName("摊薄成本：卖出收入冲减剩余成本，持仓期间不结算已实现盈亏")
+    void dilutedCostOffsetsSellProceeds() {
+        when(prefs.costBasis(USER)).thenReturn(CostBasis.DILUTED);
+        List<Trade> trades = List.of(
+                trade(1, "buy", "5", 1000, "0", "0"),
+                trade(2, "sell", "8", 500, "0", "0"));
+
+        StockMetrics m = single(stock(new BigDecimal("8")), trades, List.of());
+
+        assertEquals(500, m.quantity());
+        /* 5000 - 4000 = 1000，摊薄成本 2.00/股 */
+        assertEquals(new BigDecimal("1000.00"), m.costAmount());
+        assertEquals(new BigDecimal("2.0000"), m.avgCost());
+        assertEquals(new BigDecimal("4000.00"), m.marketValue());
+        assertEquals(new BigDecimal("3000.00"), m.unrealizedPnl());
+        assertEquals(new BigDecimal("0.00"), m.realizedPnl());
+        assertEquals(new BigDecimal("3000.00"), m.totalPnl());
+    }
+
+    @Test
+    @DisplayName("分红摊薄：卖出收入 + 累计分红净额一起冲减成本")
+    void dividendDilutionAlsoOffsetsDividends() {
+        when(prefs.costBasis(USER)).thenReturn(CostBasis.DILUTED_DIVIDEND);
+        List<Trade> trades = List.of(
+                trade(1, "buy", "5", 1000, "0", "0"),
+                trade(2, "sell", "8", 500, "0", "0"));
+        List<Dividend> dividends = List.of(new Dividend(1L, 1L, "2026-06-01", "2026-06-10",
+                new BigDecimal("0.5"), 500, new BigDecimal("0"), null, "2026-06-10 09:00:00"));
+
+        StockMetrics m = single(stock(new BigDecimal("8")), trades, dividends);
+
+        assertEquals(500, m.quantity());
+        /* 5000 - 4000 - 250 = 750，摊薄成本 1.50/股 */
+        assertEquals(new BigDecimal("750.00"), m.costAmount());
+        assertEquals(new BigDecimal("1.5000"), m.avgCost());
+        assertEquals(new BigDecimal("250.00"), m.dividendNet());
+        /* 分红已进成本，合计盈亏不再重复加分红 */
+        assertEquals(new BigDecimal("3250.00"), m.totalPnl());
+        assertEquals(new BigDecimal("0.00"), m.realizedPnl());
+    }
+
+    @Test
+    @DisplayName("摊薄口径清仓后剩余负成本转为已实现盈亏")
+    void dilutedCloseMovesNegativeCostToRealized() {
+        when(prefs.costBasis(USER)).thenReturn(CostBasis.DILUTED);
+        List<Trade> trades = List.of(
+                trade(1, "buy", "5", 1000, "0", "0"),
+                trade(2, "sell", "8", 500, "0", "0"),
+                trade(3, "sell", "8", 500, "0", "0"));
+
+        StockMetrics m = single(stock(new BigDecimal("8")), trades, List.of());
+
+        assertEquals(0, m.quantity());
+        assertEquals(new BigDecimal("0.00"), m.costAmount());
+        assertEquals(new BigDecimal("3000.00"), m.realizedPnl());
+        assertEquals(new BigDecimal("3000.00"), m.totalPnl());
     }
 }

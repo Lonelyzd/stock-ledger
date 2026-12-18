@@ -63,7 +63,7 @@
             </div>
         </div>
         <div class="topbar-actions">
-            <el-button size="small" icon="el-icon-setting" @click="openSettings">费率设置</el-button>
+            <el-button size="small" icon="el-icon-setting" @click="openSettings">账本设置</el-button>
             <el-button size="small" icon="el-icon-refresh" :loading="loading" @click="load">刷新</el-button>
             <el-button size="small" icon="el-icon-upload2" @click="triggerImport">导入备份</el-button>
             <el-dropdown size="small" @command="exportData">
@@ -269,7 +269,7 @@
                             <span>{{ scope.row.quantity ? money(scope.row.quantity, 0) : '—' }}</span>
                         </template>
                     </el-table-column>
-                    <el-table-column label="平均成本" width="110" align="right">
+                    <el-table-column :label="costBasisLabel" width="110" align="right">
                         <template slot-scope="scope">{{ money(scope.row.avgCost, 4) }}</template>
                     </el-table-column>
                     <el-table-column label="持仓成本" width="130" align="right">
@@ -360,7 +360,7 @@
                             <span class="detail-value">{{ activeStock.quantity ? money(activeStock.quantity, 0) : '—' }}</span>
                         </div>
                         <div class="detail-stat">
-                            <span class="detail-label">平均成本</span>
+                            <span class="detail-label">{{ costBasisLabel }}</span>
                             <span class="detail-value">{{ money(activeStock.avgCost, 4) }}</span>
                         </div>
                         <div class="detail-stat">
@@ -416,7 +416,7 @@
                         <span slot="label">交易记录<span class="tab-count">{{ activeStockTrades.length }}</span></span>
                         <div class="toolbar">
                             <el-button type="primary" size="small" icon="el-icon-plus" @click="openTradeDialog(null, activeStockId, 'buy')">记一笔交易</el-button>
-                            <span class="muted toolbar-tip">成本按移动加权平均法计算，卖出时同步结转已实现盈亏。</span>
+                            <span class="muted toolbar-tip">{{ costBasisHint }}</span>
                         </div>
                         <el-table :data="activeStockTrades" size="small" border stripe
                                   empty-text="该股票暂无交易记录" class="data-table">
@@ -502,7 +502,7 @@
                         <span slot="label">交易记录<span class="tab-count">{{ trades.length }}</span></span>
                         <div class="toolbar">
                             <el-button type="primary" size="small" icon="el-icon-plus" @click="openTradeDialog()">记一笔交易</el-button>
-                            <span class="muted toolbar-tip">成本按移动加权平均法计算，卖出时同步结转已实现盈亏。</span>
+                            <span class="muted toolbar-tip">{{ costBasisHint }}</span>
                         </div>
                         <el-table :data="trades" v-loading="loading" size="small" border stripe
                                   empty-text="暂无交易记录" class="data-table">
@@ -827,7 +827,7 @@
     <el-dialog title="模拟加仓 / 减仓" :visible.sync="simulateDialogVisible" width="660px" :close-on-click-modal="false">
         <div class="sim-target" v-if="activeStock">
             <span class="sim-target-name">{{ activeStock.name }}</span>
-            <span class="muted">{{ activeStock.code }} · {{ activeStock.market }} · 当前持仓 {{ activeStock.quantity }} 股 · 成本价 {{ money(activeStock.avgCost, 4) }}</span>
+            <span class="muted">{{ activeStock.code }} · {{ activeStock.market }} · 当前持仓 {{ activeStock.quantity }} 股 · {{ costBasisLabel }} {{ money(activeStock.avgCost, 4) }}</span>
         </div>
         <el-form label-width="92px" size="small" class="sim-form">
             <el-form-item label="方向">
@@ -873,7 +873,7 @@
                 <el-table-column prop="after" label="模拟后" align="right"></el-table-column>
                 <el-table-column prop="delta" label="变化" align="right"></el-table-column>
             </el-table>
-            <p class="muted sim-hint">成本价已含买入费用，可视为保本价；减仓按移动加权平均成本结转已实现盈亏。</p>
+            <p class="muted sim-hint">{{ costBasisLabel }}已含买入费用，可视为保本价；{{ costBasisHint }}</p>
         </div>
         <span slot="footer">
             <el-button size="small" @click="simulateDialogVisible = false">关闭</el-button>
@@ -881,7 +881,21 @@
     </el-dialog>
 
     <!-- 费率设置对话框：按市场分组，ETF 走「基金」Tab，与股票费率独立 -->
-    <el-dialog title="费率设置" :visible.sync="settingsDialogVisible" width="580px" :close-on-click-modal="false">
+    <el-dialog title="账本设置（成本口径 / 费率）" :visible.sync="settingsDialogVisible" width="580px" :close-on-click-modal="false">
+        <div class="cost-basis-block">
+            <div class="cost-basis-title">成本口径</div>
+            <el-radio-group v-model="costBasisDraft" size="small">
+                <el-radio-button label="average">加权平均</el-radio-button>
+                <el-radio-button label="diluted">摊薄成本</el-radio-button>
+                <el-radio-button label="dilutedDividend">分红摊薄</el-radio-button>
+            </el-radio-group>
+            <p class="muted cost-basis-tip">
+                加权平均：卖出按当前均价结转成本，分红只计入收益，不冲减成本（默认）。<br>
+                摊薄成本：卖出净收入直接冲减剩余总成本，成本价 = 剩余总成本 / 剩余股数，回本后可为负。<br>
+                分红摊薄：在摊薄成本基础上，累计分红净额也冲减剩余总成本。<br>
+                三种口径的「累计盈亏」都等于 市值 + 累计卖出净收入 + 累计分红净额 - 累计买入支出。
+            </p>
+        </div>
         <p class="muted" style="margin: 0 0 12px;">
             每个市场单独一套费率：A 股收卖出印花税与双向过户费；ETF / 场内基金走「基金」Tab，免印花税、免过户费；港股印花税买卖双向。
         </p>

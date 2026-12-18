@@ -878,3 +878,25 @@ body {
         margin-left: 0;
     }
 }
+
+/* 成本口径选择块：与费率 Tab 区隔开 */
+.cost-basis-block {
+    margin-bottom: 12px;
+    padding: 12px;
+    background: #f7f9fc;
+    border: 1px solid #e8eef7;
+    border-radius: 6px;
+}
+
+.cost-basis-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #303133;
+    margin-bottom: 8px;
+}
+
+.cost-basis-tip {
+    margin: 8px 0 0;
+    font-size: 12px;
+    line-height: 1.7;
+}

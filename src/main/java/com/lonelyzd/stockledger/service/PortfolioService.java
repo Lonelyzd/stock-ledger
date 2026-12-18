@@ -1,6 +1,7 @@
 package com.lonelyzd.stockledger.service;
 
 import com.lonelyzd.stockledger.common.ApiException;
+import com.lonelyzd.stockledger.domain.CostBasis;
 import com.lonelyzd.stockledger.domain.Dividend;
 import com.lonelyzd.stockledger.domain.Stock;
 import com.lonelyzd.stockledger.domain.Trade;
@@ -19,6 +20,7 @@ import com.lonelyzd.stockledger.dto.StockRequest;
 import com.lonelyzd.stockledger.dto.Summary;
 import com.lonelyzd.stockledger.dto.TradeRequest;
 import com.lonelyzd.stockledger.repo.PortfolioRepository;
+import com.lonelyzd.stockledger.repo.UserPrefsRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -50,11 +52,14 @@ public class PortfolioService {
     private final PortfolioRepository repo;
     private final QuoteService quoteService;
     private final FeeSettingsService feeSettings;
+    private final UserPrefsRepository userPrefs;
 
-    public PortfolioService(PortfolioRepository repo, QuoteService quoteService, FeeSettingsService feeSettings) {
+    public PortfolioService(PortfolioRepository repo, QuoteService quoteService, FeeSettingsService feeSettings,
+                            UserPrefsRepository userPrefs) {
         this.repo = repo;
         this.quoteService = quoteService;
         this.feeSettings = feeSettings;
+        this.userPrefs = userPrefs;
     }
 
     // ==================== 查询与计算 ====================
@@ -70,15 +75,34 @@ public class PortfolioService {
                 .collect(Collectors.groupingBy(Dividend::stockId));
 
         List<StockMetrics> metrics = new ArrayList<>();
+        CostBasis basis = userPrefs.costBasis(userId);
         for (Stock stock : stocks) {
             metrics.add(compute(stock,
                     tradesByStock.getOrDefault(stock.id(), List.of()),
-                    dividendsByStock.getOrDefault(stock.id(), List.of())));
+                    dividendsByStock.getOrDefault(stock.id(), List.of()),
+                    basis));
         }
-        return new PortfolioResponse(metrics, summarize(metrics), trades, dividends);
+        return new PortfolioResponse(metrics, summarize(metrics), trades, dividends, basis.code());
     }
 
-    private StockMetrics compute(Stock stock, List<Trade> trades, List<Dividend> dividends) {
+    /**
+     * 按指定口径计算单只股票的持仓与收益。
+     *
+     * <p>加权平均：卖出按当前均价结转成本，已实现盈亏逐笔结算，分红只进收益。
+     * <p>摊薄口径：卖出净收入直接冲减剩余总成本（成本可为负，表示已回本还多赚），持仓期间不结算已实现盈亏；
+     * 清仓时把剩余的负成本一次性转为已实现盈亏。「分红摊薄」在此之上再用分红净额冲减成本。
+     * 三种口径下的合计盈亏都等于现金口径：市值 + 累计卖出净收入 + 累计分红净额 - 累计买入支出。
+     */
+    private StockMetrics compute(Stock stock, List<Trade> trades, List<Dividend> dividends, CostBasis basis) {
+        BigDecimal dividendGross = ZERO;
+        BigDecimal dividendTax = ZERO;
+        for (Dividend dividend : dividends) {
+            dividendGross = dividendGross.add(
+                    dividend.perShare().multiply(BigDecimal.valueOf(dividend.quantity())));
+            dividendTax = dividendTax.add(nz(dividend.tax()));
+        }
+        BigDecimal dividendNet = dividendGross.subtract(dividendTax);
+
         BigDecimal qty = ZERO;
         BigDecimal cost = ZERO;
         BigDecimal realized = ZERO;
@@ -103,29 +127,39 @@ public class PortfolioService {
                 cost = cost.add(gross).add(fee);
                 qty = qty.add(tradeQty);
             } else {
-                sellCash = sellCash.add(gross).subtract(fee);
-                BigDecimal avg = qty.signum() > 0
-                        ? cost.divide(qty, 10, RoundingMode.HALF_UP)
-                        : ZERO;
-                BigDecimal costOut = avg.multiply(tradeQty);
-                realized = realized.add(gross).subtract(fee).subtract(costOut);
-                cost = cost.subtract(costOut);
+                BigDecimal sellNet = gross.subtract(fee);
+                sellCash = sellCash.add(sellNet);
+                if (basis.diluted()) {
+                    /* 摊薄口径：卖出视为成本回收，不产生已实现盈亏 */
+                    cost = cost.subtract(sellNet);
+                } else {
+                    BigDecimal avg = qty.signum() > 0
+                            ? cost.divide(qty, 10, RoundingMode.HALF_UP)
+                            : ZERO;
+                    BigDecimal costOut = avg.multiply(tradeQty);
+                    realized = realized.add(sellNet).subtract(costOut);
+                    cost = cost.subtract(costOut);
+                }
                 qty = qty.subtract(tradeQty);
                 if (qty.signum() <= 0) {
                     qty = ZERO;
+                    if (basis.diluted() && cost.signum() != 0) {
+                        /* 清仓后成本无处摊，剩余负成本即本轮实际盈利，转入已实现盈亏 */
+                        realized = realized.add(cost.negate());
+                    }
                     cost = ZERO;
                 }
             }
         }
 
-        BigDecimal dividendGross = ZERO;
-        BigDecimal dividendTax = ZERO;
-        for (Dividend dividend : dividends) {
-            dividendGross = dividendGross.add(
-                    dividend.perShare().multiply(BigDecimal.valueOf(dividend.quantity())));
-            dividendTax = dividendTax.add(nz(dividend.tax()));
+        if (basis == CostBasis.DILUTED_DIVIDEND) {
+            if (qty.signum() > 0) {
+                cost = cost.subtract(dividendNet);
+            } else {
+                /* 空仓收到的分红直接进已实现盈亏，避免只挂在成本上 */
+                realized = realized.add(dividendNet);
+            }
         }
-        BigDecimal dividendNet = dividendGross.subtract(dividendTax);
 
         boolean priceMissing = false;
         BigDecimal marketValue;
@@ -143,7 +177,9 @@ public class PortfolioService {
             unrealized = ZERO;
         }
 
-        BigDecimal total = realized.add(dividendNet).add(unrealized);
+        /* 分红摊薄口径下分红已在成本里体现，再加一次会重复计算 */
+        BigDecimal total = realized.add(unrealized)
+                .add(basis == CostBasis.DILUTED_DIVIDEND ? ZERO : dividendNet);
         BigDecimal returnRate = buyCash.signum() > 0
                 ? total.divide(buyCash, 6, RoundingMode.HALF_UP)
                 : null;
@@ -382,7 +418,8 @@ public class PortfolioService {
         }
 
         List<Trade> trades = repo.findTradesByStock(userId, stockId);
-        StockMetrics before = compute(stock, trades, List.of());
+        CostBasis basis = userPrefs.costBasis(userId);
+        StockMetrics before = compute(stock, trades, List.of(), basis);
         if (SIDE_SELL.equals(side) && simQty > before.quantity()) {
             throw new ApiException("卖出数量不能超过当前持仓 " + before.quantity() + " 股");
         }
@@ -394,7 +431,7 @@ public class PortfolioService {
         List<Trade> simulated = new ArrayList<>(trades);
         simulated.add(new Trade(null, stockId, today(), side, price, simQty,
                 fee.commission(), fee.stampTax(), fee.transferFee(), "模拟", null));
-        StockMetrics after = compute(stock, simulated, List.of());
+        StockMetrics after = compute(stock, simulated, List.of(), basis);
 
         BigDecimal feeTotal = nz(fee.commission()).add(nz(fee.stampTax())).add(nz(fee.transferFee()));
         BigDecimal avgCostDelta = after.avgCost() == null || before.avgCost() == null

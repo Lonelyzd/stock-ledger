@@ -87,3 +87,10 @@ CREATE TABLE IF NOT EXISTS dividend_goals (
 );
 
 CREATE INDEX IF NOT EXISTS idx_goals_user ON dividend_goals(user_id, sort_order, id);
+
+-- 用户级偏好：成本口径（average 加权平均 / diluted 摊薄 / dilutedDividend 分红摊薄），一个用户一行。
+CREATE TABLE IF NOT EXISTS user_prefs (
+    user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    cost_basis TEXT    NOT NULL DEFAULT 'average',
+    updated_at TEXT    NOT NULL
+);

@@ -190,6 +190,10 @@
                 settingsForms: {},
                 /* 底部共享的自动算费开关，对全部市场生效 */
                 settingsAutoFee: true,
+                /* 成本口径：average 加权平均 / diluted 摊薄成本 / dilutedDividend 分红摊薄 */
+                costBasis: 'average',
+                /* 弹窗内的成本口径草稿 */
+                costBasisDraft: 'average',
 
                 dividendDialogVisible: false,
                 dividendEditingId: null,
@@ -470,6 +474,26 @@
                     total: round2(commission + stampTax + otherFee)
                 };
             },
+            /* 成本口径对应的展示文案：加权平均叫「平均成本」，摊薄口径叫「摊薄成本」 */
+            costBasisLabel: function () {
+                if (this.costBasis === 'dilutedDividend') {
+                    return '分红摊薄成本';
+                }
+                if (this.costBasis === 'diluted') {
+                    return '摊薄成本';
+                }
+                return '平均成本';
+            },
+            costBasisHint: function () {
+                if (this.costBasis === 'dilutedDividend') {
+                    return '成本按摊薄法计算：卖出收入与累计分红净额都冲减剩余成本，回本后成本可为负。';
+                }
+                if (this.costBasis === 'diluted') {
+                    return '成本按摊薄法计算：卖出收入冲减剩余成本，持仓期间不结算已实现盈亏，回本后成本可为负。';
+                }
+                return '成本按移动加权平均法计算，卖出时同步结转已实现盈亏。';
+            },
+
             /* 费率设置弹窗的市场 Tab：固定市场在前，用户已配置/持仓的自定义市场排后 */
             settingsTabs: function () {
                 var tabs = [];
@@ -635,6 +659,9 @@
                 self.loading = true;
                 self.loadDashboard();
                 request('/api/portfolio').then(function (data) {
+                    if (data.costBasis) {
+                        self.costBasis = data.costBasis;
+                    }
                     self.stocks = data.stocks || [];
                     self.summary = data.summary || [];
                     self.trades = data.trades || [];
@@ -825,6 +852,9 @@
                 var self = this;
                 return request('/api/settings').then(function (data) {
                     self.settings = self.normalizeSettingsMap(data);
+                    if (data && data.costBasis) {
+                        self.costBasis = data.costBasis;
+                    }
                     self.settingsLoaded = true;
                 }).catch(function () {
                     // 设置读取失败不阻塞主流程，交易弹窗会退回手动填费用
@@ -842,6 +872,7 @@
                 }, this);
                 this.settingsForms = forms;
                 this.settingsAutoFee = autoFee;
+                this.costBasisDraft = this.costBasis;
                 this.settingsDialogVisible = true;
             },
             saveSettings: function () {
@@ -864,12 +895,22 @@
                 self.settingsSaving = true;
                 Promise.all(payloads.map(function (payload) {
                     return request('/api/settings', { method: 'PUT', body: payload });
-                })).then(function () {
+                }).concat([
+                    request('/api/settings/cost-basis', {
+                        method: 'PUT',
+                        body: { costBasis: self.costBasisDraft }
+                    })
+                ])).then(function () {
                     return request('/api/settings');
                 }).then(function (data) {
                     self.settings = self.normalizeSettingsMap(data);
+                    if (data && data.costBasis) {
+                        self.costBasis = data.costBasis;
+                    }
                     self.settingsDialogVisible = false;
-                    self.$message.success('费率设置已保存');
+                    self.$message.success('设置已保存');
+                    /* 口径变更会影响成本、盈亏与合计，重新拉一次组合数据 */
+                    self.load();
                 }).catch(function (error) {
                     self.$message.error('保存失败：' + error.message);
                 }).then(function () {
