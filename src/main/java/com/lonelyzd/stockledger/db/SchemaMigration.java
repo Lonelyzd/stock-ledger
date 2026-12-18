@@ -46,6 +46,19 @@ public class SchemaMigration implements ApplicationRunner {
                 }
                 log.info("数据库升级完成：stocks 表已加入 tags 列");
             }
+            // 持仓分组与预估每股分红：都是可空列，旧库直接 ALTER 补上
+            if (!hasColumn(conn, "stocks", "grp")) {
+                try (Statement st = conn.createStatement()) {
+                    st.execute("ALTER TABLE stocks ADD COLUMN grp TEXT");
+                }
+                log.info("数据库升级完成：stocks 表已加入 grp 列（持仓分组）");
+            }
+            if (!hasColumn(conn, "stocks", "dps")) {
+                try (Statement st = conn.createStatement()) {
+                    st.execute("ALTER TABLE stocks ADD COLUMN dps REAL");
+                }
+                log.info("数据库升级完成：stocks 表已加入 dps 列（预估每股年度分红）");
+            }
             // 费率按市场拆分：旧库 user_settings 以 user_id 为主键，一个用户只能存一套费率，
             // 无法容纳多个市场，必须重建表。旧数据统一归入默认市场「A股」。
             if (hasTable(conn, "user_settings") && !hasColumn(conn, "user_settings", "market")) {
@@ -75,6 +88,8 @@ public class SchemaMigration implements ApplicationRunner {
                     + "current_price REAL,"
                     + "price_date TEXT,"
                     + "note TEXT,"
+                    + "grp TEXT,"
+                    + "dps REAL,"
                     + "created_at TEXT NOT NULL,"
                     + "UNIQUE (user_id, code, market))");
             st.execute("INSERT INTO stocks_migrated "

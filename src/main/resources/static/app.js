@@ -213,7 +213,28 @@
                 dividendPlanDialogVisible: false,
                 dividendPlanLoading: false,
                 dividendPlanItems: [],
-                dividendPlanHint: ''
+                dividendPlanHint: '',
+
+                /* ---------- 分红看板：年度测算 / 覆盖目标 / 持仓分组 ---------- */
+                dashboard: { forecast: null, coverage: null, groups: null },
+                /* 持仓列表的分组筛选，空串表示不筛 */
+                groupFilter: '',
+                /* 年度分红测算明细弹窗 */
+                forecastDialogVisible: false,
+                /* 分红覆盖目标维护弹窗 */
+                goalDialogVisible: false,
+                goalEditingId: null,
+                goalEditForm: { name: '', monthlyAmount: null },
+                goalForm: { name: '', monthlyAmount: null },
+                goalSaving: false,
+                goalRules: {
+                    name: [{ required: true, message: '请填写目标名称', trigger: 'blur' }],
+                    monthlyAmount: [{ required: true, message: '请填写每月金额', trigger: 'blur' }]
+                },
+                goalEditRules: {
+                    name: [{ required: true, message: '请填写目标名称', trigger: 'blur' }],
+                    monthlyAmount: [{ required: true, message: '请填写每月金额', trigger: 'blur' }]
+                }
             };
         },
         watch: {
@@ -231,6 +252,53 @@
         computed: {
             hasStocks: function () {
                 return this.stocks.length > 0;
+            },
+            forecast: function () {
+                return this.dashboard ? this.dashboard.forecast : null;
+            },
+            coverage: function () {
+                return this.dashboard ? this.dashboard.coverage : null;
+            },
+            /* 覆盖目标列表：已按 sortOrder 排好，直接渲染 */
+            coverageGoals: function () {
+                return (this.coverage && this.coverage.goals) ? this.coverage.goals : [];
+            },
+            /* 目标维护弹窗用的同一份列表，单独命名避免模板里语义混淆 */
+            stageGoals: function () {
+                return this.coverageGoals;
+            },
+            groupSummaries: function () {
+                return (this.dashboard && this.dashboard.groups && this.dashboard.groups.groups)
+                    ? this.dashboard.groups.groups : [];
+            },
+            ungroupedLabel: function () {
+                return (this.dashboard && this.dashboard.groups && this.dashboard.groups.ungroupedLabel)
+                    ? this.dashboard.groups.ungroupedLabel : '未分组';
+            },
+            /* 分组候选：来自后端聚合结果，供下拉与新建复用 */
+            knownGroups: function () {
+                return (this.dashboard && this.dashboard.groups && this.dashboard.groups.knownGroups)
+                    ? this.dashboard.groups.knownGroups : [];
+            },
+            /* 测算明细里按年分红倒序，只展示有值的；无预估的单独提示 */
+            forecastRows: function () {
+                return (this.forecast && this.forecast.stocks) ? this.forecast.stocks : [];
+            },
+            forecastMissingCount: function () {
+                if (!this.forecast) {
+                    return 0;
+                }
+                return this.forecastRows.filter(function (item) {
+                    return item.dpsSource === 'none';
+                }).length;
+            },
+            /* 按股票 id 索引测算结果，持仓表里直接取年分红，避免每行再算一次 */
+            forecastById: function () {
+                var map = {};
+                (this.forecastRows || []).forEach(function (item) {
+                    map[item.id] = item;
+                });
+                return map;
             },
             /* 所有已用过的标签，去重后按出现次数排序，供筛选与候选复用 */
             allTags: function () {
@@ -253,13 +321,26 @@
             autoTagsInvalid: function () {
                 return this.allTags.join('|');
             },
-            /* 持仓表只展示命中筛选标签的股票；多个标签之间是「或」的关系 */
+            /* 持仓表只展示命中筛选标签的股票；多个标签之间是「或」的关系；
+             * 分组筛选与标签筛选是「与」的关系，分组为「未分组」时匹配 group 为空的股票 */
             visibleStocks: function () {
                 var selected = this.tagFilter || [];
-                if (!selected.length) {
-                    return this.stocks;
-                }
+                var group = this.groupFilter;
+                var self = this;
                 return this.stocks.filter(function (stock) {
+                    if (group) {
+                        var name = (stock.group || '').trim();
+                        if (group === (self.ungroupedLabel || '未分组')) {
+                            if (name !== '') {
+                                return false;
+                            }
+                        } else if (name !== group) {
+                            return false;
+                        }
+                    }
+                    if (!selected.length) {
+                        return true;
+                    }
                     var tags = stock.tags || [];
                     return selected.some(function (tag) {
                         return tags.indexOf(tag) >= 0;
@@ -463,6 +544,7 @@
             load: function () {
                 var self = this;
                 self.loading = true;
+                self.loadDashboard();
                 request('/api/portfolio').then(function (data) {
                     self.stocks = data.stocks || [];
                     self.summary = data.summary || [];
@@ -474,6 +556,122 @@
                 }).then(function () {
                     self.loading = false;
                 });
+            },
+
+            /* ---------- 分红看板 ---------- */
+            /* 测算 / 覆盖 / 分组一次拉全；接口失败不阻塞主流程，看板降级为不显示 */
+            loadDashboard: function () {
+                var self = this;
+                return request('/api/dividends/dashboard').then(function (data) {
+                    self.dashboard = data || { forecast: null, coverage: null, groups: null };
+                }).catch(function () {
+                    self.dashboard = { forecast: null, coverage: null, groups: null };
+                });
+            },
+            openForecastDetail: function () {
+                this.forecastDialogVisible = true;
+            },
+            /* 点分组卡片：切到该分组筛选，再点一次取消 */
+            toggleGroupFilter: function (group) {
+                this.groupFilter = (this.groupFilter === group) ? '' : group;
+            },
+            /* 持仓列表里直接改分组；传空表示移出分组 */
+            changeStockGroup: function (row, value) {
+                var self = this;
+                var group = (value === null || value === undefined) ? '' : String(value).trim();
+                request('/api/stocks/' + row.id + '/group', { method: 'PATCH', body: { group: group } })
+                    .then(function () {
+                        row.group = group || null;
+                        self.$message.success('分组已更新');
+                        self.loadDashboard();
+                    })
+                    .catch(function (error) {
+                        self.$message.error('分组更新失败：' + error.message);
+                        self.load();
+                    });
+            },
+            openGoals: function () {
+                this.goalEditingId = null;
+                this.goalForm = { name: '', monthlyAmount: null };
+                this.goalEditForm = { name: '', monthlyAmount: null };
+                this.goalDialogVisible = true;
+            },
+            startGoalEdit: function (row) {
+                this.goalEditingId = row.id;
+                this.goalEditForm = {
+                    name: row.name,
+                    monthlyAmount: toNumber(row.monthlyAmount)
+                };
+            },
+            cancelGoalEdit: function () {
+                this.goalEditingId = null;
+            },
+            createGoal: function () {
+                var self = this;
+                if (!self.$refs.goalForm) {
+                    return;
+                }
+                self.$refs.goalForm.validate(function (valid) {
+                    if (!valid) {
+                        return;
+                    }
+                    self.goalSaving = true;
+                    request('/api/dividends/goals', {
+                        method: 'POST',
+                        body: { name: self.goalForm.name.trim(), monthlyAmount: toNumber(self.goalForm.monthlyAmount) }
+                    }).then(function () {
+                        self.$message.success('目标已添加');
+                        self.goalForm = { name: '', monthlyAmount: null };
+                        if (self.$refs.goalForm) {
+                            self.$refs.goalForm.clearValidate();
+                        }
+                        self.loadDashboard();
+                    }).catch(function (error) {
+                        self.$message.error('添加失败：' + error.message);
+                    }).then(function () {
+                        self.goalSaving = false;
+                    });
+                });
+            },
+            saveGoalEdit: function (row) {
+                var self = this;
+                var name = (self.goalEditForm.name || '').trim();
+                var amount = toNumber(self.goalEditForm.monthlyAmount);
+                if (!name) {
+                    self.$message.warning('请填写目标名称');
+                    return;
+                }
+                if (amount === null || amount <= 0) {
+                    self.$message.warning('请填写大于 0 的每月金额');
+                    return;
+                }
+                self.goalSaving = true;
+                request('/api/dividends/goals/' + row.id, {
+                    method: 'PUT',
+                    body: { name: name, monthlyAmount: amount }
+                }).then(function () {
+                    self.$message.success('目标已更新');
+                    self.goalEditingId = null;
+                    self.loadDashboard();
+                }).catch(function (error) {
+                    self.$message.error('更新失败：' + error.message);
+                }).then(function () {
+                    self.goalSaving = false;
+                });
+            },
+            removeGoal: function (row) {
+                var self = this;
+                self.$confirm('删除覆盖目标「' + row.name + '」？', '确认删除', { type: 'warning' })
+                    .then(function () {
+                        return request('/api/dividends/goals/' + row.id, { method: 'DELETE' });
+                    })
+                    .then(function () {
+                        self.$message.success('目标已删除');
+                        self.loadDashboard();
+                    })
+                    .catch(function () {
+                        // 用户取消或请求失败，保持原样
+                    });
             },
 
             /* ---------- 费率设置（按市场维度） ---------- */
@@ -637,6 +835,41 @@
                 }
                 return number > 0 ? 'pos' : 'neg';
             },
+            /* 分红测算来源：manual=手填预估，actual=近 12 个月实收推算，none=无数据 */
+            dpsSourceText: function (source) {
+                if (source === 'manual') {
+                    return '手填';
+                }
+                if (source === 'actual') {
+                    return '实收';
+                }
+                return '待补';
+            },
+            dpsSourceTag: function (source) {
+                if (source === 'manual') {
+                    return 'primary';
+                }
+                if (source === 'actual') {
+                    return 'success';
+                }
+                return 'info';
+            },
+            /* 覆盖进度取整到 1 位，100% 只在真正覆盖时出现 */
+            goalPercent: function (progress) {
+                var number = toNumber(progress);
+                if (number === null) {
+                    return 0;
+                }
+                var percent = Math.min(100, Math.floor(number * 1000) / 10);
+                return percent;
+            },
+            qty: function (value) {
+                var number = toNumber(value);
+                if (number === null) {
+                    return '—';
+                }
+                return number.toLocaleString('zh-CN', { maximumFractionDigits: 0 });
+            },
 
             stockById: function (id) {
                 var found = this.stocks.filter(function (item) {
@@ -795,7 +1028,9 @@
                     currentPrice: row ? toNumber(row.currentPrice) : null,
                     priceDate: row ? row.priceDate : null,
                     note: row ? (row.note || '') : '',
-                    tags: row && row.tags ? row.tags.slice() : []
+                    tags: row && row.tags ? row.tags.slice() : [],
+                    group: row ? (row.group || '') : '',
+                    dps: row ? toNumber(row.dps) : null
                 };
                 self.stockDialogVisible = true;
                 self.$nextTick(function () {
@@ -882,7 +1117,9 @@
                         currentPrice: optionalNumber(self.stockForm.currentPrice),
                         priceDate: emptyToNull(self.stockForm.priceDate),
                         note: emptyToNull(self.stockForm.note),
-                        tags: self.stockForm.tags || []
+                        tags: self.stockForm.tags || [],
+                        group: emptyToNull(self.stockForm.group),
+                        dps: optionalNumber(self.stockForm.dps)
                     };
                     self.saving = true;
                     var promise = self.stockEditingId

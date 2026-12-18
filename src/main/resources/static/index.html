@@ -126,6 +126,70 @@
             </el-card>
         </section>
 
+        <!-- 分红看板：年度分红测算 / 分红覆盖 / 持仓分组 -->
+        <section class="dividend-board" v-if="!loading && forecast && forecast.totalCount">
+            <el-card shadow="never" class="board-card board-forecast">
+                <div class="board-head">
+                    <span class="board-title">年度分红测算</span>
+                    <span class="muted">{{ forecast.estimatedCount }} / {{ forecast.totalCount }} 只有预估</span>
+                </div>
+                <div class="board-value">¥{{ money(forecast.cnyAnnualDividend) }}</div>
+                <div class="board-sub">
+                    <span>{{ forecast.totalCount }} 只持仓</span>
+                    <span v-if="forecast.tenYearMultiple">10 年复投约 {{ forecast.tenYearMultiple }} 倍</span>
+                    <span v-if="forecast.portfolioYield !== null">组合息率 {{ (forecast.portfolioYield * 100).toFixed(2) }}%</span>
+                </div>
+                <div class="board-foot">
+                    <el-button type="text" size="mini" @click="openForecastDetail">查看明细</el-button>
+                    <span class="muted">月均 ¥{{ money(forecast.monthlyAverage) }}</span>
+                </div>
+            </el-card>
+
+            <el-card shadow="never" class="board-card board-coverage">
+                <div class="board-head">
+                    <span class="board-title">分红覆盖</span>
+                    <span class="muted">{{ coverage ? coverage.coveredCount : 0 }} / {{ coverage ? coverage.totalCount : 0 }} 已点亮</span>
+                    <el-button type="text" size="mini" class="board-action" @click="openGoals">设置指标</el-button>
+                </div>
+                <div class="goal-chips" v-if="coverageGoals.length">
+                    <div v-for="goal in coverageGoals" :key="goal.id" class="goal-chip"
+                         :class="{ 'is-hit': goal.covered }"
+                         :title="goal.covered ? '已覆盖每月 ¥' + money(goal.monthlyAmount) : '还差 ¥' + money(goal.gap) + ' 年分红'">
+                        <i :class="goal.covered ? 'el-icon-success' : 'el-icon-circle-plus-outline'"></i>
+                        <span class="goal-name">{{ goal.name }}</span>
+                        <span class="goal-amount">{{ money(goal.monthlyAmount) }}/月</span>
+                    </div>
+                </div>
+                <p class="muted board-empty" v-else>还没有覆盖目标，点「设置指标」把话费、水电、房租等固定支出设成目标。</p>
+                <div class="board-foot" v-if="coverage && coverage.nextGoalName">
+                    <span class="muted">再攒 <b class="pos">¥{{ money(coverage.nextGap) }}</b> 年分红点亮「{{ coverage.nextGoalName }}」</span>
+                </div>
+            </el-card>
+
+            <el-card shadow="never" class="board-card board-groups">
+                <div class="board-head">
+                    <span class="board-title">持仓分组</span>
+                    <span class="muted" v-if="groupFilter">
+                        筛选中：{{ groupFilter }}
+                        <el-button type="text" size="mini" @click="groupFilter = ''">清除</el-button>
+                    </span>
+                    <span class="muted" v-else>{{ groupSummaries.length }} 个分组</span>
+                </div>
+                <div class="group-chips" v-if="groupSummaries.length">
+                    <div v-for="g in groupSummaries" :key="g.group" class="group-chip"
+                         :class="{ 'is-active': groupFilter === g.group }"
+                         @click="toggleGroupFilter(g.group)">
+                        <span class="group-name">{{ g.group }}</span>
+                        <span class="group-count">{{ g.stockCount }} 只</span>
+                        <span class="group-annual" v-if="g.annualDividend && g.annualDividend.CNY">
+                            年分红 {{ money(g.annualDividend.CNY) }}
+                        </span>
+                    </div>
+                </div>
+                <p class="muted board-empty" v-else>还没有分组，可在持仓表「分组」列直接填写，或编辑股票时设置。</p>
+            </el-card>
+        </section>
+
         <el-card shadow="never" class="content-card">
             <!-- 第一层：持仓列表 -->
             <div v-if="view === 'holdings'">
@@ -140,6 +204,10 @@
                     <el-select v-model="tagFilter" multiple collapse-tags clearable size="small"
                                class="tag-filter" placeholder="按标签筛选" :disabled="!allTags.length">
                         <el-option v-for="tag in allTags" :key="tag" :label="tag" :value="tag"></el-option>
+                    </el-select>
+                    <el-select v-model="groupFilter" clearable size="small" class="group-filter"
+                               placeholder="按分组筛选" :disabled="!groupSummaries.length">
+                        <el-option v-for="g in groupSummaries" :key="g.group" :label="g.group" :value="g.group"></el-option>
                     </el-select>
                     <el-dropdown trigger="click" size="small" @command="openLedger">
                         <el-button size="small" icon="el-icon-document">
@@ -173,6 +241,15 @@
                             <span v-if="!scope.row.tags || !scope.row.tags.length" class="muted">—</span>
                             <el-tag v-for="tag in scope.row.tags" :key="tag" size="mini" disable-transitions
                                     class="tag-chip" @click.native="filterByTag(tag)">{{ tag }}</el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="分组" width="150">
+                        <template slot-scope="scope">
+                            <el-select :value="scope.row.group || ''" size="mini" clearable filterable allow-create
+                                       default-first-option placeholder="未分组" class="group-select"
+                                       @change="changeStockGroup(scope.row, $event)">
+                                <el-option v-for="g in knownGroups" :key="g" :label="g" :value="g"></el-option>
+                            </el-select>
                         </template>
                     </el-table-column>
                     <el-table-column label="现价" width="120" align="right">
@@ -212,6 +289,16 @@
                     <el-table-column label="分红净额" width="120" align="right">
                         <template slot-scope="scope">
                             <span class="pos">{{ money(scope.row.dividendNet) }}</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="年分红(预估)" width="130" align="right">
+                        <template slot-scope="scope">
+                            <span v-if="forecastById[scope.row.id] && forecastById[scope.row.id].annualDividend > 0"
+                                  class="pos" :title="'每股 ' + money(forecastById[scope.row.id].dps, 4) + '，来源：'
+                                      + (forecastById[scope.row.id].dpsSource === 'manual' ? '手填预估' : '近 12 个月实收推算')">
+                                {{ money(forecastById[scope.row.id].annualDividend) }}
+                            </span>
+                            <span v-else class="muted" title="编辑股票填「预估每股年度分红」，或先记一笔分红">—</span>
                         </template>
                     </el-table-column>
                     <el-table-column label="累计盈亏" width="130" align="right">
@@ -557,6 +644,20 @@
                 </el-select>
                 <div class="muted quote-tip">用于分组筛选，如 白酒、新能源、长期持有；最多 8 个，单个不超过 16 字</div>
             </el-form-item>
+            <el-form-item label="持仓分组">
+                <el-select v-model="stockForm.group" clearable filterable allow-create default-first-option
+                           placeholder="如 养老仓、成长仓，留空为未分组" style="width: 100%"
+                           no-data-text="输入分组名后按回车新建">
+                    <el-option v-for="g in knownGroups" :key="g" :label="g" :value="g"></el-option>
+                </el-select>
+                <div class="muted quote-tip">一个股票只属于一个分组，用于按仓位类型统计分红</div>
+            </el-form-item>
+            <el-form-item label="每股年分红">
+                <el-input-number v-model="stockForm.dps" :min="0" :precision="4" :step="0.01"
+                                 controls-position="right" placeholder="留空则按近 12 个月实收推算"
+                                 style="width: 100%"></el-input-number>
+                <div class="muted quote-tip">预估每股年度分红（原币种）。留空时用近 12 个月实收分红 ÷ 持仓股数推算</div>
+            </el-form-item>
             <el-form-item label="备注">
                 <el-input v-model="stockForm.note" type="textarea" :rows="2" maxlength="500" show-word-limit></el-input>
             </el-form-item>
@@ -750,6 +851,151 @@
         <span slot="footer">
             <el-button size="small" @click="settingsDialogVisible = false">取消</el-button>
             <el-button size="small" type="primary" :loading="settingsSaving" @click="saveSettings">保存</el-button>
+        </span>
+    </el-dialog>
+
+    <!-- 年度分红测算明细 -->
+    <el-dialog title="年度分红测算明细" :visible.sync="forecastDialogVisible" width="760px">
+        <div class="forecast-summary" v-if="forecast">
+            <div class="forecast-cell">
+                <span class="muted">年分红（人民币口径）</span>
+                <b class="pos">¥{{ money(forecast.cnyAnnualDividend) }}</b>
+            </div>
+            <div class="forecast-cell">
+                <span class="muted">月均分红</span>
+                <b>¥{{ money(forecast.monthlyAverage) }}</b>
+            </div>
+            <div class="forecast-cell">
+                <span class="muted">组合股息率</span>
+                <b>{{ forecast.portfolioYield !== null ? (forecast.portfolioYield * 100).toFixed(2) + '%' : '—' }}</b>
+            </div>
+            <div class="forecast-cell">
+                <span class="muted">10 年复投</span>
+                <b>{{ forecast.tenYearMultiple ? forecast.tenYearMultiple + ' 倍' : '—' }}</b>
+            </div>
+        </div>
+        <p class="muted" style="margin: 8px 0 12px;">
+            共 {{ forecast ? forecast.totalCount : 0 }} 只持仓，其中 {{ forecast ? forecast.estimatedCount : 0 }} 只已有分红预估。
+            「手填」来自编辑股票时填的每股年分红，「实收」按近 12 个月实收分红推算。
+        </p>
+        <el-table :data="forecastRows" size="mini" max-height="420" class="forecast-table">
+            <el-table-column prop="name" label="股票" min-width="120">
+                <template slot-scope="scope">
+                    <span>{{ scope.row.name }}</span>
+                    <span class="muted"> {{ scope.row.code }}</span>
+                </template>
+            </el-table-column>
+            <el-table-column prop="group" label="分组" width="100">
+                <template slot-scope="scope">
+                    <span v-if="scope.row.group">{{ scope.row.group }}</span>
+                    <span v-else class="muted">未分组</span>
+                </template>
+            </el-table-column>
+            <el-table-column label="持仓" width="100" align="right">
+                <template slot-scope="scope">
+                    {{ qty(scope.row.quantity) }}
+                </template>
+            </el-table-column>
+            <el-table-column label="每股年分红" width="110" align="right">
+                <template slot-scope="scope">
+                    <span v-if="scope.row.dps">{{ money(scope.row.dps, 4) }}</span>
+                    <span v-else class="muted">—</span>
+                </template>
+            </el-table-column>
+            <el-table-column label="来源" width="70" align="center">
+                <template slot-scope="scope">
+                    <el-tag size="mini" :type="dpsSourceTag(scope.row.dpsSource)" disable-transitions>
+                        {{ dpsSourceText(scope.row.dpsSource) }}
+                    </el-tag>
+                </template>
+            </el-table-column>
+            <el-table-column label="年分红" width="120" align="right">
+                <template slot-scope="scope">
+                    <span class="pos">{{ money(scope.row.annualDividend) }}</span>
+                    <span class="muted" v-if="scope.row.currency !== 'CNY'"> {{ scope.row.currency }}</span>
+                </template>
+            </el-table-column>
+            <el-table-column label="股息率" width="90" align="right">
+                <template slot-scope="scope">
+                    <span v-if="scope.row.yieldRate !== null">{{ (scope.row.yieldRate * 100).toFixed(2) }}%</span>
+                    <span v-else class="muted">—</span>
+                </template>
+            </el-table-column>
+        </el-table>
+        <span slot="footer">
+            <el-button size="small" @click="forecastDialogVisible = false">关闭</el-button>
+        </span>
+    </el-dialog>
+
+    <!-- 分红覆盖目标维护 -->
+    <el-dialog title="分红覆盖指标" :visible.sync="goalDialogVisible" width="620px" :close-on-click-modal="false">
+        <p class="muted" style="margin: 0 0 12px;">
+            把每月固定生活支出设成目标，年化分红够覆盖就点亮。如话费 50 元/月，需要年分红 600 元才能点亮。
+        </p>
+        <el-form ref="goalForm" :model="goalForm" :rules="goalRules" inline size="small" class="goal-create">
+            <el-form-item label="名称" prop="name">
+                <el-input v-model.trim="goalForm.name" maxlength="16" show-word-limit placeholder="如 话费"
+                          style="width: 150px"></el-input>
+            </el-form-item>
+            <el-form-item label="每月金额" prop="monthlyAmount">
+                <el-input-number v-model="goalForm.monthlyAmount" :min="1" :step="10" :precision="2"
+                                 :controls="false" style="width: 120px"></el-input-number>
+            </el-form-item>
+            <el-form-item>
+                <el-button type="primary" :loading="goalSaving" @click="createGoal">添加</el-button>
+            </el-form-item>
+        </el-form>
+        <el-table :data="stageGoals" size="mini" max-height="360">
+            <el-table-column label="目标" min-width="110">
+                <template slot-scope="scope">
+                    <el-form v-if="goalEditingId === scope.row.id" size="mini" inline>
+                        <el-form-item style="margin-bottom: 0;">
+                            <el-input v-model.trim="goalEditForm.name" maxlength="16" style="width: 110px"></el-input>
+                        </el-form-item>
+                        <el-form-item style="margin-bottom: 0;">
+                            <el-input-number v-model="goalEditForm.monthlyAmount" :min="1" :precision="2"
+                                             :controls="false" style="width: 100px"></el-input-number>
+                        </el-form-item>
+                    </el-form>
+                    <span v-else>{{ scope.row.name }}</span>
+                </template>
+            </el-table-column>
+            <el-table-column label="每月" width="100" align="right">
+                <template slot-scope="scope">¥{{ money(scope.row.monthlyAmount) }}</template>
+            </el-table-column>
+            <el-table-column label="年需求" width="110" align="right">
+                <template slot-scope="scope">¥{{ money(scope.row.annualNeed) }}</template>
+            </el-table-column>
+            <el-table-column label="进度" width="180">
+                <template slot-scope="scope">
+                    <el-progress :percentage="goalPercent(scope.row.progress)" :stroke-width="10"
+                                 :status="scope.row.covered ? 'success' : null"></el-progress>
+                </template>
+            </el-table-column>
+            <el-table-column label="状态" width="90" align="center">
+                <template slot-scope="scope">
+                    <el-tag size="mini" :type="scope.row.covered ? 'success' : 'info'" disable-transitions>
+                        {{ scope.row.covered ? '已点亮' : '差 ¥' + money(scope.row.gap) }}
+                    </el-tag>
+                </template>
+            </el-table-column>
+            <el-table-column label="操作" width="130" align="center">
+                <template slot-scope="scope">
+                    <template v-if="goalEditingId === scope.row.id">
+                        <el-button type="text" size="mini" :loading="goalSaving"
+                                   @click="saveGoalEdit(scope.row)">保存</el-button>
+                        <el-button type="text" size="mini" @click="cancelGoalEdit">取消</el-button>
+                    </template>
+                    <template v-else>
+                        <el-button type="text" size="mini" @click="startGoalEdit(scope.row)">编辑</el-button>
+                        <el-button type="text" size="mini" class="danger-text" @click="removeGoal(scope.row)">删除</el-button>
+                    </template>
+                </template>
+            </el-table-column>
+        </el-table>
+        <p class="muted" v-if="!stageGoals.length" style="margin: 12px 0 0;">还没有目标，先在上方添加一个。</p>
+        <span slot="footer">
+            <el-button size="small" @click="goalDialogVisible = false">关闭</el-button>
         </span>
     </el-dialog>
 </div>

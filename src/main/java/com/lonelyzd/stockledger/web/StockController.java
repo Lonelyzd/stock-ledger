@@ -105,6 +105,15 @@ public class StockController {
         return Map.of("ok", true);
     }
 
+    /** 持仓列表里快速改分组，body 为 {"group": "养老仓"}，传空表示取消分组 */
+    @PatchMapping("/{id}/group")
+    public Map<String, Object> updateGroup(@RequestAttribute("userId") long userId, @PathVariable long id,
+                                           @RequestBody(required = false) Map<String, String> body) {
+        String group = body == null ? null : body.get("group");
+        service.updateStockGroup(userId, id, group);
+        return Map.of("ok", true);
+    }
+
     @DeleteMapping("/{id}")
     public Map<String, Object> delete(@RequestAttribute("userId") long userId, @PathVariable long id) {
         service.deleteStock(userId, id);

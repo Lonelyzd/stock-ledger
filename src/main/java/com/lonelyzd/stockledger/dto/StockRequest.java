@@ -32,5 +32,13 @@ public record StockRequest(
         String note,
 
         @Size(max = 8, message = "标签最多 8 个")
-        List<@Size(max = 16, message = "单个标签最长 16 个字符") String> tags) {
+        List<@Size(max = 16, message = "单个标签最长 16 个字符") String> tags,
+
+        /** 持仓分组，单选，空表示未分组 */
+        @Size(max = 16, message = "分组名最长 16 个字符")
+        String group,
+
+        /** 预估每股年度分红（原币种），留空则由近 12 个月实收分红推算 */
+        @DecimalMin(value = "0", message = "每股分红不能为负")
+        BigDecimal dps) {
 }

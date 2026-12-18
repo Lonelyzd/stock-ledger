@@ -32,5 +32,9 @@ public record StockMetrics(
         BigDecimal returnRate,
         boolean hasOpenPosition,
         int tradeCount,
-        int dividendCount) {
+        int dividendCount,
+        /** 持仓分组，空表示未分组 */
+        String group,
+        /** 预估每股年度分红（手填值，未填为空） */
+        BigDecimal dps) {
 }

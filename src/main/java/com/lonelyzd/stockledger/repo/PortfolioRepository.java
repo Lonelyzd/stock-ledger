@@ -1,6 +1,7 @@
 package com.lonelyzd.stockledger.repo;
 
 import com.lonelyzd.stockledger.domain.Dividend;
+import com.lonelyzd.stockledger.domain.DividendGoal;
 import com.lonelyzd.stockledger.domain.Stock;
 import com.lonelyzd.stockledger.domain.Trade;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -20,7 +21,7 @@ import java.util.Optional;
 public class PortfolioRepository {
 
     private static final String STOCK_COLUMNS =
-            "id, code, name, market, currency, current_price, price_date, note, tags, created_at";
+            "id, code, name, market, currency, current_price, price_date, note, tags, grp, dps, created_at";
     private static final String TRADE_COLUMNS =
             "t.id, t.stock_id, t.trade_date, t.side, t.price, t.quantity, t.commission, "
                     + "t.stamp_tax, t.other_fee, t.note, t.created_at";
@@ -53,6 +54,8 @@ public class PortfolioRepository {
             rs.getString("price_date"),
             rs.getString("note"),
             rs.getString("tags"),
+            rs.getString("grp"),
+            decimal(rs, "dps"),
             rs.getString("created_at"));
 
     private static final RowMapper<Trade> TRADE_MAPPER = (rs, rowNum) -> new Trade(
@@ -101,21 +104,28 @@ public class PortfolioRepository {
 
     public long insertStock(long userId, String code, String name, String market, String currency,
                             BigDecimal currentPrice, String priceDate, String note, String tags,
-                            String createdAt) {
+                            String group, BigDecimal dps, String createdAt) {
         Long id = jdbc.queryForObject(
                 "INSERT INTO stocks (user_id, code, name, market, currency, current_price, price_date, "
-                        + "note, tags, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                        + "note, tags, grp, dps, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
                 Long.class, userId, code, name, market, currency, currentPrice, priceDate, note, tags,
-                createdAt);
+                group, dps, createdAt);
         return id == null ? 0L : id;
     }
 
     public int updateStock(long userId, long id, String code, String name, String market, String currency,
-                           BigDecimal currentPrice, String priceDate, String note, String tags) {
+                           BigDecimal currentPrice, String priceDate, String note, String tags,
+                           String group, BigDecimal dps) {
         return jdbc.update(
                 "UPDATE stocks SET code = ?, name = ?, market = ?, currency = ?, "
-                        + "current_price = ?, price_date = ?, note = ?, tags = ? WHERE id = ? AND user_id = ?",
-                code, name, market, currency, currentPrice, priceDate, note, tags, id, userId);
+                        + "current_price = ?, price_date = ?, note = ?, tags = ?, grp = ?, dps = ? "
+                        + "WHERE id = ? AND user_id = ?",
+                code, name, market, currency, currentPrice, priceDate, note, tags, group, dps, id, userId);
+    }
+
+    /** 只改分组，供持仓列表的快速归类使用 */
+    public int updateStockGroup(long userId, long id, String group) {
+        return jdbc.update("UPDATE stocks SET grp = ? WHERE id = ? AND user_id = ?", group, id, userId);
     }
 
     public int updateStockPrice(long userId, long id, BigDecimal price, String priceDate) {
@@ -217,5 +227,35 @@ public class PortfolioRepository {
 
     public int deleteDividend(long userId, long id) {
         return jdbc.update("DELETE FROM dividends WHERE id = ? AND " + DIVIDEND_OWNED, id, userId);
+    }
+
+    // ---------------- 分红覆盖目标 ----------------
+
+    private static final RowMapper<DividendGoal> GOAL_MAPPER = (rs, rowNum) -> new DividendGoal(
+            rs.getLong("id"),
+            rs.getString("name"),
+            decimal(rs, "monthly_amount"),
+            rs.getInt("sort_order"));
+
+    public List<DividendGoal> findGoals(long userId) {
+        return jdbc.query("SELECT id, name, monthly_amount, sort_order FROM dividend_goals "
+                + "WHERE user_id = ? ORDER BY sort_order, id", GOAL_MAPPER, userId);
+    }
+
+    public long insertGoal(long userId, String name, BigDecimal monthlyAmount, int sortOrder, String createdAt) {
+        Long id = jdbc.queryForObject(
+                "INSERT INTO dividend_goals (user_id, name, monthly_amount, sort_order, created_at) "
+                        + "VALUES (?, ?, ?, ?, ?) RETURNING id",
+                Long.class, userId, name, monthlyAmount, sortOrder, createdAt);
+        return id == null ? 0L : id;
+    }
+
+    public int updateGoal(long userId, long id, String name, BigDecimal monthlyAmount) {
+        return jdbc.update("UPDATE dividend_goals SET name = ?, monthly_amount = ? "
+                + "WHERE id = ? AND user_id = ?", name, monthlyAmount, id, userId);
+    }
+
+    public int deleteGoal(long userId, long id) {
+        return jdbc.update("DELETE FROM dividend_goals WHERE id = ? AND user_id = ?", id, userId);
     }
 }

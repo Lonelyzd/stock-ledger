@@ -18,6 +18,10 @@ CREATE TABLE IF NOT EXISTS stocks (
     price_date    TEXT,
     note          TEXT,
     tags          TEXT,
+    -- 持仓分组（单选，如「养老仓」），空表示未分组
+    grp           TEXT,
+    -- 预估每股年度分红（原币种），为空时由近 12 个月实收分红推算
+    dps           REAL,
     created_at    TEXT    NOT NULL,
     UNIQUE (user_id, code, market)
 );
@@ -71,3 +75,15 @@ CREATE TABLE IF NOT EXISTS user_settings (
     updated_at           TEXT    NOT NULL,
     UNIQUE (user_id, market)
 );
+
+-- 分红覆盖目标：用户把每月固定生活支出设成目标，年化分红能覆盖多少就算「点亮」。
+CREATE TABLE IF NOT EXISTS dividend_goals (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name           TEXT    NOT NULL,
+    monthly_amount REAL    NOT NULL CHECK (monthly_amount > 0),
+    sort_order     INTEGER NOT NULL DEFAULT 0,
+    created_at     TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_goals_user ON dividend_goals(user_id, sort_order, id);

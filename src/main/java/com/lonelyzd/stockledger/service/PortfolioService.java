@@ -166,7 +166,9 @@ public class PortfolioService {
                 returnRate,
                 qty.signum() > 0,
                 trades.size(),
-                dividends.size());
+                dividends.size(),
+                blankToNull(stock.group()),
+                normalizeDps(stock.dps()));
     }
 
     private List<Summary> summarize(List<StockMetrics> metrics) {
@@ -256,7 +258,8 @@ public class PortfolioService {
         checkDate(priceDate, "价格日期", false);
 
         return repo.insertStock(userId, code, name, market, currency, price, priceDate,
-                blankToNull(req.note()), joinTags(req.tags()), now());
+                blankToNull(req.note()), joinTags(req.tags()), normalizeGroup(req.group()),
+                normalizeDps(req.dps()), now());
     }
 
     @Transactional
@@ -284,8 +287,18 @@ public class PortfolioService {
         checkDate(priceDate, "价格日期", false);
 
         int updated = repo.updateStock(userId, id, code, name, market, currency, price, priceDate,
-                blankToNull(req.note()), joinTags(req.tags()));
+                blankToNull(req.note()), joinTags(req.tags()), normalizeGroup(req.group()),
+                normalizeDps(req.dps()));
         if (updated == 0) {
+            throw new ApiException(404, "股票不存在");
+        }
+    }
+
+    /** 持仓列表里快速改分组，不动其它字段 */
+    @Transactional
+    public void updateStockGroup(long userId, long id, String group) {
+        requireStock(userId, id);
+        if (repo.updateStockGroup(userId, id, normalizeGroup(group)) == 0) {
             throw new ApiException(404, "股票不存在");
         }
     }
@@ -448,7 +461,8 @@ public class PortfolioService {
     public ImportPayload exportPayload(long userId) {
         List<ImportPayload.StockRow> stocks = repo.findAllStocks(userId).stream()
                 .map(s -> new ImportPayload.StockRow(s.id(), s.code(), s.name(), s.market(),
-                        s.currency(), s.currentPrice(), s.priceDate(), s.note(), splitTags(s.tags())))
+                        s.currency(), s.currentPrice(), s.priceDate(), s.note(), splitTags(s.tags()),
+                        blankToNull(s.group()), s.dps()))
                 .toList();
         List<ImportPayload.TradeRow> trades = repo.findAllTrades(userId).stream()
                 .map(t -> new ImportPayload.TradeRow(t.stockId(), t.tradeDate(), t.side(), t.price(),
@@ -486,7 +500,8 @@ public class PortfolioService {
                 } else {
                     long newId = repo.insertStock(userId, row.code().trim(), row.name().trim(), market,
                             currency, row.currentPrice(), blankToNull(row.priceDate()),
-                            blankToNull(row.note()), joinTags(row.tags()), now());
+                            blankToNull(row.note()), joinTags(row.tags()),
+                            normalizeGroup(row.group()), normalizeDps(row.dps()), now());
                     if (row.id() != null) {
                         idMap.put(row.id(), newId);
                     }
@@ -582,6 +597,29 @@ public class PortfolioService {
             }
         }
         return List.copyOf(result);
+    }
+
+    /** 分组名去空白、限长 16，空串视为未分组 */
+    private static String normalizeGroup(String raw) {
+        String group = blankToNull(raw);
+        if (group == null) {
+            return null;
+        }
+        group = group.replaceAll("[,\\s]+", " ").trim();
+        if (group.isEmpty()) {
+            return null;
+        }
+        return group.length() > 16 ? group.substring(0, 16) : group;
+    }
+
+    private static BigDecimal normalizeDps(BigDecimal raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw.signum() < 0) {
+            throw new ApiException(400, "每股分红不能为负");
+        }
+        return raw.stripTrailingZeros().scale() < 0 ? raw.setScale(0) : raw;
     }
 
     private static String normalizeTag(String raw) {
