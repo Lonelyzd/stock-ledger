@@ -900,3 +900,152 @@ body {
     font-size: 12px;
     line-height: 1.7;
 }
+
+/* ==================== 分红日历 ==================== */
+.calendar-toolbar {
+    align-items: center;
+}
+
+.calendar-year {
+    font-size: 16px;
+    font-weight: 600;
+    color: #303133;
+    letter-spacing: 0.5px;
+}
+
+.calendar-mode {
+    margin-left: 4px;
+}
+
+.calendar-summary {
+    margin-bottom: 14px;
+    border: 1px solid #e8eef7;
+    border-radius: 8px;
+    background: #fbfdff;
+}
+
+.calendar-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 28px;
+}
+
+.cal-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.cal-label {
+    font-size: 12px;
+    color: #909399;
+}
+
+.cal-value {
+    font-size: 18px;
+    font-weight: 600;
+    color: #303133;
+}
+
+.cal-sub {
+    margin-left: 4px;
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 400;
+    color: #e6a23c;
+}
+
+.cal-pending {
+    color: #e6a23c;
+}
+
+.calendar-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+    gap: 10px;
+    margin-bottom: 16px;
+}
+
+.cal-month {
+    padding: 10px 12px;
+    border: 1px solid #e4eaf3;
+    border-radius: 8px;
+    background: #fff;
+    cursor: pointer;
+    transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+}
+
+.cal-month:hover {
+    border-color: #a9cdfb;
+    box-shadow: 0 2px 8px rgba(64, 158, 255, 0.12);
+}
+
+.cal-month.is-empty {
+    background: #fafbfc;
+    cursor: default;
+}
+
+.cal-month.is-empty:hover {
+    border-color: #e4eaf3;
+    box-shadow: none;
+}
+
+.cal-month.is-current {
+    border-color: #409eff;
+}
+
+.cal-month.is-active {
+    background: #ecf5ff;
+    border-color: #409eff;
+    box-shadow: 0 2px 10px rgba(64, 158, 255, 0.18);
+}
+
+.cal-month-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+
+.cal-month-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: #303133;
+}
+
+.cal-month-net {
+    font-size: 15px;
+    font-weight: 600;
+    color: #67c23a;
+    line-height: 1.4;
+    word-break: break-all;
+}
+
+.cal-month.is-empty .cal-month-net {
+    color: #c0c4cc;
+    font-weight: 400;
+}
+
+.cal-month-count {
+    margin-top: 2px;
+    font-size: 12px;
+}
+
+.calendar-detail {
+    margin-top: 4px;
+}
+
+.calendar-detail-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+
+.calendar-detail-head .board-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #303133;
+}

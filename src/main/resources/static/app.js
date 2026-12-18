@@ -114,8 +114,13 @@
                 summary: [],
                 trades: [],
                 dividends: [],
-                /* 视图层级：holdings=持仓列表，stock=单股明细（下钻），ledger=全部流水 */
+                /* 视图层级：holdings=持仓列表，stock=单股明细（下钻），ledger=全部流水，calendar=分红日历 */
                 view: 'holdings',
+                /* ---------- 分红日历 ---------- */
+                calendar: null,
+                calendarLoading: false,
+                calendarMode: 'month',
+                selectedMonth: null,
                 activeStockId: null,
                 detailTab: 'trades',
                 ledgerTab: 'trades',
@@ -270,6 +275,32 @@
         computed: {
             hasStocks: function () {
                 return this.stocks.length > 0;
+            },
+            currentYear: function () {
+                return new Date().getFullYear();
+            },
+            /* 日历里所有月份的明细拍平，供「看全年」与筛选复用 */
+            calendarItems: function () {
+                var months = (this.calendar && this.calendar.months) ? this.calendar.months : [];
+                var items = [];
+                months.forEach(function (m) {
+                    (m.items || []).forEach(function (item) {
+                        items.push(item);
+                    });
+                });
+                return items;
+            },
+            visibleCalendarItems: function () {
+                if (this.selectedMonth === null) {
+                    return this.calendarItems;
+                }
+                var months = (this.calendar && this.calendar.months) ? this.calendar.months : [];
+                for (var i = 0; i < months.length; i++) {
+                    if (months[i].month === this.selectedMonth) {
+                        return months[i].items || [];
+                    }
+                }
+                return [];
             },
             forecast: function () {
                 return this.dashboard ? this.dashboard.forecast : null;
@@ -574,6 +605,83 @@
                 this.view = 'ledger';
                 this.scrollTop();
             },
+            /* 打开分红日历：首次进入按当前年加载，之后复用已加载的年份 */
+            openCalendar: function () {
+                this.view = 'calendar';
+                this.selectedMonth = null;
+                this.scrollTop();
+                var year = (this.calendar && this.calendar.year) ? this.calendar.year : new Date().getFullYear();
+                if (!this.calendar || this.calendar.year !== year) {
+                    this.loadCalendar(year);
+                }
+            },
+            loadCalendar: function (year, keepMonth) {
+                var self = this;
+                var month = keepMonth ? self.selectedMonth : null;
+                self.calendarLoading = true;
+                var url = '/api/dividends/calendar' + (year ? '?year=' + encodeURIComponent(year) : '');
+                return request(url).then(function (data) {
+                    self.calendar = data;
+                    var months = (data && data.months) ? data.months : [];
+                    self.selectedMonth = months.some(function (m) {
+                        return m.month === month && m.count;
+                    }) ? month : null;
+                }).catch(function (error) {
+                    self.$message.error('分红日历加载失败：' + error.message);
+                }).then(function () {
+                    self.calendarLoading = false;
+                });
+            },
+            shiftCalendarYear: function (delta) {
+                var year = (this.calendar && this.calendar.year ? this.calendar.year : new Date().getFullYear()) + delta;
+                this.loadCalendar(year);
+            },
+            selectMonth: function (month) {
+                if (!month.count) {
+                    this.selectedMonth = null;
+                    return;
+                }
+                this.selectedMonth = (this.selectedMonth === month.month) ? null : month.month;
+            },
+            /* 月份卡片金额：优先人民币，多币种时并列展示，不做汇率折算 */
+            monthNetText: function (month) {
+                if (!month || !month.count) {
+                    return '—';
+                }
+                var map = month.netByCurrency || {};
+                var keys = Object.keys(map);
+                if (!keys.length) {
+                    return '—';
+                }
+                var self = this;
+                return keys.map(function (currency) {
+                    return (currency === 'CNY' ? '¥' : currency + ' ') + self.money(map[currency]);
+                }).join(' / ');
+            },
+            /* 外币净分红汇总文案：人民币在顶部单独统计，这里只列非人民币币种，避免误读成汇率折算 */
+            foreignNetText: function () {
+                var map = (this.calendar && this.calendar.totals && this.calendar.totals.netByCurrency)
+                    ? this.calendar.totals.netByCurrency : {};
+                var self = this;
+                var parts = [];
+                Object.keys(map).forEach(function (currency) {
+                    if (currency && currency !== 'CNY') {
+                        parts.push(currency + ' ' + self.money(map[currency]));
+                    }
+                });
+                return parts.join(' / ');
+            },
+            /* 日历明细行编辑：转交给已有的分红弹窗（需要原始分红记录） */
+            openCalendarDividendEdit: function (item) {
+                var found = this.dividends.filter(function (row) {
+                    return row.id === item.id;
+                });
+                if (!found.length) {
+                    this.$message.warning('找不到该分红记录，可能已删除');
+                    return;
+                }
+                this.openDividendDialog(found[0]);
+            },
             scrollTop: function () {
                 if (window.scrollTo) {
                     window.scrollTo(0, 0);
@@ -585,7 +693,7 @@
                     this.view = 'holdings';
                     this.activeStockId = null;
                 }
-                if (this.view === 'holdings') {
+                if (this.view === 'holdings' || this.view === 'calendar') {
                     this.activeStockId = null;
                 }
             },
@@ -667,6 +775,10 @@
                     self.trades = data.trades || [];
                     self.dividends = data.dividends || [];
                     self.syncView();
+                    /* 分红日历与分红数据同源：改了分红/持仓后日历要跟着刷新，保留已选月份 */
+                    if (self.view === 'calendar' && self.calendar) {
+                        self.loadCalendar(self.calendar.year, true);
+                    }
                 }).catch(function (error) {
                     self.$message.error('加载失败：' + error.message);
                 }).then(function () {

@@ -223,6 +223,7 @@
                             <el-dropdown-item command="dividends">全部分红记录</el-dropdown-item>
                         </el-dropdown-menu>
                     </el-dropdown>
+                    <el-button size="small" icon="el-icon-date" @click="openCalendar">分红日历</el-button>
                     <span class="muted toolbar-tip" v-if="!tagFilter.length">现价自动从行情接口获取，也可在表格中手动覆盖；未填现价时，市值按持仓成本计算。</span>
                     <span class="muted toolbar-tip" v-else>已按标签筛选：显示 {{ visibleStocks.length }} / {{ stocks.length }} 只
                         <el-button type="text" size="mini" @click="tagFilter = []">清空筛选</el-button>
@@ -583,6 +584,184 @@
                         </el-table>
                     </el-tab-pane>
                 </el-tabs>
+            </div>
+
+            <!-- 第三层：分红日历（按到账月份铺开，支持切换年份与按股票汇总） -->
+            <div v-if="view === 'calendar'" class="detail-view" v-loading="calendarLoading">
+                <div class="crumb">
+                    <el-button type="text" size="mini" icon="el-icon-back" class="crumb-back" @click="backToHoldings">返回持仓</el-button>
+                    <span class="crumb-sep">/</span>
+                    <span class="crumb-current">分红日历</span>
+                    <span class="muted crumb-tip">按「到账日」归入月份，未到到账日的分红标为待发放</span>
+                </div>
+
+                <div class="toolbar calendar-toolbar">
+                    <el-button-group>
+                        <el-button size="small" icon="el-icon-arrow-left"
+                                   :disabled="calendarLoading || !calendar || calendar.year <= calendar.minYear"
+                                   @click="shiftCalendarYear(-1)">上一年</el-button>
+                        <el-button size="small"
+                                   :disabled="calendarLoading || !calendar || calendar.year >= calendar.maxYear"
+                                   @click="shiftCalendarYear(1)">下一年<i class="el-icon-arrow-right el-icon--right"></i></el-button>
+                    </el-button-group>
+                    <span class="calendar-year">{{ calendar ? calendar.year : currentYear }} 年</span>
+                    <el-button type="text" size="small" v-if="calendar && calendar.year !== currentYear"
+                               @click="loadCalendar(currentYear)">回到今年</el-button>
+                    <el-radio-group v-model="calendarMode" size="mini" class="calendar-mode">
+                        <el-radio-button label="month">按月</el-radio-button>
+                        <el-radio-button label="stock">按股票</el-radio-button>
+                    </el-radio-group>
+                    <span class="muted toolbar-tip">金额按原币种展示，不做汇率折算；外币月份会在卡片上并列标出。</span>
+                </div>
+
+                <el-card shadow="never" class="calendar-summary" v-if="calendar && calendar.totals">
+                    <div class="calendar-stats">
+                        <div class="cal-stat">
+                            <span class="cal-label">全年净分红（人民币）</span>
+                            <span class="cal-value pos">¥{{ money(calendar.totals.cnyNet) }}</span>
+                        </div>
+                        <div class="cal-stat" v-if="foreignNetText()">
+                            <span class="cal-label">外币净分红</span>
+                            <span class="cal-value pos">{{ foreignNetText() }}</span>
+                        </div>
+                        <div class="cal-stat">
+                            <span class="cal-label">其中待发放（人民币）</span>
+                            <span class="cal-value" :class="{ 'cal-pending': calendar.totals.cnyPendingNet > 0 }">
+                                ¥{{ money(calendar.totals.cnyPendingNet) }}
+                            </span>
+                        </div>
+                        <div class="cal-stat">
+                            <span class="cal-label">分红笔数</span>
+                            <span class="cal-value">{{ calendar.totals.count }}
+                                <em class="cal-sub" v-if="calendar.totals.pendingCount">待发放 {{ calendar.totals.pendingCount }}</em>
+                            </span>
+                        </div>
+                        <div class="cal-stat">
+                            <span class="cal-label">涉及股票</span>
+                            <span class="cal-value">{{ calendar.totals.stockCount }} 只</span>
+                        </div>
+                        <div class="cal-stat">
+                            <span class="cal-label">有分红月份月均（人民币）</span>
+                            <span class="cal-value">¥{{ money(calendar.totals.monthlyAverage) }}</span>
+                        </div>
+                    </div>
+                </el-card>
+
+                <template v-if="calendarMode === 'month'">
+                    <div class="calendar-grid">
+                        <div v-for="m in (calendar ? calendar.months : [])" :key="m.month" class="cal-month"
+                             :class="{ 'is-empty': !m.count,
+                                       'is-current': calendar.year === currentYear && m.month === calendar.todayMonth,
+                                       'is-active': selectedMonth === m.month }"
+                             @click="selectMonth(m)">
+                            <div class="cal-month-head">
+                                <span class="cal-month-name">{{ m.label }}</span>
+                                <el-tag v-if="m.pendingCount" size="mini" type="warning" disable-transitions>
+                                    待发放 {{ m.pendingCount }}
+                                </el-tag>
+                            </div>
+                            <div class="cal-month-net" v-if="m.count">{{ monthNetText(m) }}</div>
+                            <div class="cal-month-net muted" v-else>—</div>
+                            <div class="cal-month-count muted">{{ m.count ? m.count + ' 笔分红' : '无分红' }}</div>
+                        </div>
+                    </div>
+
+                    <div class="calendar-detail">
+                        <div class="calendar-detail-head">
+                            <span class="board-title">
+                                {{ selectedMonth ? selectedMonth + ' 月分红' : (calendar ? calendar.year : '') + ' 年全部' }}
+                            </span>
+                            <span class="muted">{{ visibleCalendarItems.length }} 笔
+                                <el-button v-if="selectedMonth" type="text" size="mini" @click="selectedMonth = null">看全年</el-button>
+                            </span>
+                        </div>
+                        <el-table :data="visibleCalendarItems" size="small" border stripe class="data-table"
+                                  :empty-text="selectedMonth ? '该月没有分红' : '该年还没有分红记录，登记分红后会自动出现在对应月份'">
+                            <el-table-column label="到账日" width="110">
+                                <template slot-scope="scope">{{ scope.row.payDate || '—' }}</template>
+                            </el-table-column>
+                            <el-table-column label="股票" min-width="180">
+                                <template slot-scope="scope">
+                                    <span class="stock-name stock-link" @click="openStockDetailById(scope.row.stockId)">{{ scope.row.name }}</span>
+                                    <span class="stock-code">{{ scope.row.code }}</span>
+                                </template>
+                            </el-table-column>
+                            <el-table-column label="除权日" width="110">
+                                <template slot-scope="scope">{{ scope.row.exDate || '—' }}</template>
+                            </el-table-column>
+                            <el-table-column label="每股分红" width="100" align="right">
+                                <template slot-scope="scope">{{ money(scope.row.perShare, 4) }}</template>
+                            </el-table-column>
+                            <el-table-column label="股数" width="100" align="right">
+                                <template slot-scope="scope">{{ money(scope.row.quantity, 0) }}</template>
+                            </el-table-column>
+                            <el-table-column label="税前" width="120" align="right">
+                                <template slot-scope="scope">
+                                    {{ scope.row.currency === 'CNY' ? '¥' : scope.row.currency + ' ' }}{{ money(scope.row.gross) }}
+                                </template>
+                            </el-table-column>
+                            <el-table-column label="扣税" width="100" align="right">
+                                <template slot-scope="scope">{{ money(scope.row.tax) }}</template>
+                            </el-table-column>
+                            <el-table-column label="税后" width="140" align="right">
+                                <template slot-scope="scope">
+                                    <span class="pos">{{ scope.row.currency === 'CNY' ? '¥' : scope.row.currency + ' ' }}{{ money(scope.row.net) }}</span>
+                                </template>
+                            </el-table-column>
+                            <el-table-column label="状态" width="90" align="center">
+                                <template slot-scope="scope">
+                                    <el-tag size="mini" :type="scope.row.pending ? 'warning' : 'success'" disable-transitions>
+                                        {{ scope.row.pending ? '待发放' : '已到账' }}
+                                    </el-tag>
+                                </template>
+                            </el-table-column>
+                            <el-table-column label="备注" min-width="140" prop="note" show-overflow-tooltip></el-table-column>
+                            <el-table-column label="操作" width="90" fixed="right" align="center">
+                                <template slot-scope="scope">
+                                    <el-button type="text" size="mini" @click="openCalendarDividendEdit(scope.row)">编辑</el-button>
+                                </template>
+                            </el-table-column>
+                        </el-table>
+                    </div>
+                </template>
+
+                <div class="calendar-detail" v-else>
+                    <div class="calendar-detail-head">
+                        <span class="board-title">{{ calendar ? calendar.year : '' }} 年按股票汇总</span>
+                        <span class="muted">按税后净额倒序，只统计该年到账的分红；不同币种不折算，仅按原币种净额排序</span>
+                    </div>
+                    <el-table :data="calendar ? calendar.byStock : []" size="small" border stripe class="data-table"
+                              empty-text="该年还没有分红记录">
+                        <el-table-column label="股票" min-width="200">
+                            <template slot-scope="scope">
+                                <span class="stock-name stock-link" @click="openStockDetailById(scope.row.stockId)">{{ scope.row.name }}</span>
+                                <span class="stock-code">{{ scope.row.code }}</span>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="币种" width="80" align="center" prop="currency"></el-table-column>
+                        <el-table-column label="笔数" width="80" align="right" prop="count"></el-table-column>
+                        <el-table-column label="税前合计" width="140" align="right">
+                            <template slot-scope="scope">
+                                {{ scope.row.currency === 'CNY' ? '¥' : scope.row.currency + ' ' }}{{ money(scope.row.gross) }}
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="扣税合计" width="120" align="right">
+                            <template slot-scope="scope">{{ money(scope.row.tax) }}</template>
+                        </el-table-column>
+                        <el-table-column label="税后合计" width="140" align="right">
+                            <template slot-scope="scope">
+                                <span class="pos">{{ scope.row.currency === 'CNY' ? '¥' : scope.row.currency + ' ' }}{{ money(scope.row.net) }}</span>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="其中待发放" width="150" align="right">
+                            <template slot-scope="scope">
+                                <span :class="{ 'cal-pending': scope.row.pendingNet > 0 }">
+                                    {{ scope.row.currency === 'CNY' ? '¥' : scope.row.currency + ' ' }}{{ money(scope.row.pendingNet) }}
+                                </span>
+                            </template>
+                        </el-table-column>
+                    </el-table>
+                </div>
             </div>
         </el-card>
 
