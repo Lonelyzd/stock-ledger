@@ -20,7 +20,7 @@ WORKDIR /app
 COPY --from=build /build/target/stock-ledger.jar /app/app.jar
 
 RUN mkdir -p /data \
-    && (id -u app >/dev/null 2>&1 || useradd -m -u 1000 app) \
+    && (id -u app >/dev/null 2>&1 || useradd -m -u 10001 app) \
     && chown -R app:app /app /data
 
 USER app
