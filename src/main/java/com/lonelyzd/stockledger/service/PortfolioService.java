@@ -242,6 +242,10 @@ public class PortfolioService {
                 ? total.divide(buyCash, 6, RoundingMode.HALF_UP)
                 : null;
 
+        /* 分红回本进度只看现金进出，与成本口径无关：净投入 = 买入花销 − 卖出回收 */
+        BigDecimal netInvest = buyCash.subtract(sellCash);
+        BigDecimal dividendPayback = paybackRatio(netInvest, dividendNet);
+
         return new StockMetrics(
                 stock.id(),
                 stock.code(),
@@ -268,12 +272,29 @@ public class PortfolioService {
                 money(commissionTotal),
                 money(stampTaxTotal),
                 money(otherFeeTotal),
+                money(netInvest),
+                dividendPayback,
                 returnRate,
                 qty.signum() > 0,
                 trades.size(),
                 dividends.size(),
                 blankToNull(stock.group()),
                 normalizeDps(stock.dps()));
+    }
+
+    /**
+     * 分红回本进度 = 累计分红净额 ÷ 净投入。
+     *
+     * <p>净投入 = 买入花销（含费用）− 卖出回收（已扣费用），只统计现金进出，与成本口径无关。
+     * 净投入 ≤ 0 时（卖出已收回全部投入或没有投入）分母无意义，返回 null，由前端显示为「已回本 / —」。
+     * 分红用税后净额，与账本里「分红净额」口径一致。
+     */
+    static BigDecimal paybackRatio(BigDecimal netInvest, BigDecimal dividendNet) {
+        if (netInvest == null || netInvest.signum() <= 0) {
+            return null;
+        }
+        BigDecimal dividend = dividendNet == null ? ZERO : dividendNet;
+        return dividend.divide(netInvest, 6, RoundingMode.HALF_UP);
     }
 
     private List<Summary> summarize(List<StockMetrics> metrics) {
@@ -301,6 +322,7 @@ public class PortfolioService {
             acc.commissionTotal = acc.commissionTotal.add(m.commissionTotal());
             acc.stampTaxTotal = acc.stampTaxTotal.add(m.stampTaxTotal());
             acc.otherFeeTotal = acc.otherFeeTotal.add(m.otherFeeTotal());
+            acc.netInvest = acc.netInvest.add(m.netInvest());
         }
 
         List<Summary> result = new ArrayList<>();
@@ -312,7 +334,8 @@ public class PortfolioService {
                     money(acc.unrealized), money(acc.realized), money(acc.dividendGross),
                     money(acc.dividendTax), money(acc.dividendNet), money(acc.total),
                     money(acc.buyCash), money(acc.sellCash), money(acc.feeTotal),
-                    money(acc.commissionTotal), money(acc.stampTaxTotal), money(acc.otherFeeTotal), rate,
+                    money(acc.commissionTotal), money(acc.stampTaxTotal), money(acc.otherFeeTotal),
+                    money(acc.netInvest), paybackRatio(acc.netInvest, acc.dividendNet), rate,
                     acc.positionCount, acc.stockCount, acc.priceMissingCount));
         });
         return result;
@@ -333,6 +356,7 @@ public class PortfolioService {
         BigDecimal commissionTotal = ZERO;
         BigDecimal stampTaxTotal = ZERO;
         BigDecimal otherFeeTotal = ZERO;
+        BigDecimal netInvest = ZERO;
         int positionCount;
         int stockCount;
         int priceMissingCount;

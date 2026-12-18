@@ -1270,6 +1270,33 @@
                 var result = (number * 100).toFixed(2) + '%';
                 return number > 0 ? '+' + result : result;
             },
+            /* 分红回本进度：0.4 → 40.0%；比例本身可超过 100%，照实显示不做封顶 */
+            paybackPct: function (value) {
+                var number = toNumber(value);
+                if (number === null) {
+                    return '—';
+                }
+                return (number * 100).toFixed(1) + '%';
+            },
+            /* 进度条只接受 0~100，回本超过 100% 时条画满 */
+            paybackBar: function (value) {
+                var number = toNumber(value);
+                if (number === null || number <= 0) {
+                    return 0;
+                }
+                var percent = number * 100;
+                return percent > 100 ? 100 : Number(percent.toFixed(1));
+            },
+            /* 回本进度的说明文案，带上当前股票的分子分母，便于核对 */
+            paybackHint: function (row) {
+                var netInvest = toNumber(row && row.netInvest);
+                var dividend = toNumber(row && row.dividendNet);
+                var text = '分红回本进度 = 累计分红净额 ÷ 净投入；净投入 = 买入花销（含费用）− 卖出回收（已扣费用），与成本口径无关。';
+                if (netInvest !== null && dividend !== null) {
+                    text += ' 当前：' + this.money(dividend) + ' ÷ ' + this.money(netInvest) + '。';
+                }
+                return text;
+            },
             pnlClass: function (value) {
                 var number = toNumber(value);
                 if (number === null || number === 0) {

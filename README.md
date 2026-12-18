@@ -2,12 +2,14 @@
 AIGC:
     Label: "1"
     ContentProducer: 001191440300708461136T1XGW3
-    ProduceID: f0e358d1719b1d5ef499f9b2d6c9d1dd_64e68334fa2111f1b0e9525400dc9a98
-    ReservedCode1: Ykr2bq3Ys0BdEiDwsBwP8KAAioI0A7ttLVNbTQ+kJiFXCbaBbE0h9CITCE3MyHwbivffruQVQvNd9bt3Ox8gpncdnAVuGPSXMtU/xNBxG2ElVLGp3AjERiov32pMlP+0xoDagHoR6VctrGtraXS62pz4t/QBW420Hy2oBFWueM7P6r+29ssWtYMt5LM=
+    ProduceID: f0e358d1719b1d5ef499f9b2d6c9d1dd_842c6ab8fab111f1aa13525400ffa3eb
+    ReservedCode1: SI7oLnNafmUQEl2tya4M7Stq6sPaF5ASYIMj3aRI/3IkwCcLPO881OnB8Ey05LPCUGNsTrc9kFGI14IPbdrlAKviqTx8JreMoqzm5yyHhTyT1ALAXepeyLZ5QqKgfbzk6zZH+WscK95oLloVmQQLFG5hZUbgka+gKa3ACkS65XGanDgBUcTF0R2dZTY=
     ContentPropagator: 001191440300708461136T1XGW3
-    PropagateID: f0e358d1719b1d5ef499f9b2d6c9d1dd_64e68334fa2111f1b0e9525400dc9a98
-    ReservedCode2: Ykr2bq3Ys0BdEiDwsBwP8KAAioI0A7ttLVNbTQ+kJiFXCbaBbE0h9CITCE3MyHwbivffruQVQvNd9bt3Ox8gpncdnAVuGPSXMtU/xNBxG2ElVLGp3AjERiov32pMlP+0xoDagHoR6VctrGtraXS62pz4t/QBW420Hy2oBFWueM7P6r+29ssWtYMt5LM=
+    PropagateID: f0e358d1719b1d5ef499f9b2d6c9d1dd_842c6ab8fab111f1aa13525400ffa3eb
+    ReservedCode2: SI7oLnNafmUQEl2tya4M7Stq6sPaF5ASYIMj3aRI/3IkwCcLPO881OnB8Ey05LPCUGNsTrc9kFGI14IPbdrlAKviqTx8JreMoqzm5yyHhTyT1ALAXepeyLZ5QqKgfbzk6zZH+WscK95oLloVmQQLFG5hZUbgka+gKa3ACkS65XGanDgBUcTF0R2dZTY=
 ---
+
+
 
 
 
@@ -42,6 +44,7 @@ AIGC:
 - **成本变动曲线**：持仓列表与个股明细的每股成本可点击，弹出逐笔成交后的成本折线与明细表，口径跟随账户设置，见下文「每股成本变动曲线」。
 - **模拟加减仓**：单股明细页「模拟加减仓」可按指定价格 / 数量试算买卖后的成本价、持仓成本、市值、浮动与已实现盈亏变化，费用口径与真实下单一致，只算不写库。
 - **收益统计**：分币种汇总总市值、持仓成本、浮动盈亏、已实现盈亏、分红净额、累计盈亏、收益率。
+- **分红回本进度**：按「累计分红净额 ÷ 净投入」计算，持仓表显示进度条，个股明细与组合汇总同步展示；只看现金进出，与成本口径无关。
 - **税费统计**：首页每张汇总卡展示累计交易税费（佣金 + 印花税 + 过户费），并在下方拆分佣金、印花税、过户费与红利税；单股明细页同样展示该股累计税费与拆分，口径为全部买入、卖出交易实付费用累加。
 - **数据导出**：JSON 全量备份（可回导）、交易 CSV、分红 CSV。
 - **离线可用**：Vue 与 Element UI 静态资源随包内置，不依赖 CDN。
@@ -275,6 +278,23 @@ java -jar target/stock-ledger.jar
 加权平均拆成「浮动 + 已实现 + 分红」，摊薄口径全部体现在浮动盈亏里，分红摊薄口径的分红已在成本中体现、不再重复加总。
 摊薄口径清仓时，剩余的负成本（即本轮实际盈利）一次性转入已实现盈亏，因此清仓后合计盈亏不变。
 
+## 分红回本进度
+
+定义（与成本口径无关，只看现金进出）：
+
+- `净投入 = 买入花销（含费用）− 卖出回收（已扣费用）`
+- `分红回本进度 = 累计分红净额 ÷ 净投入`
+
+展示位置：持仓表「分红回本」列（进度条 + 百分比，鼠标悬停显示分子分母）、个股明细指标条（净投入 / 分红回本）、顶部组合汇总卡片（按币种汇总）。
+
+口径说明：
+
+- 分红取税后净额（与「分红净额」一致），红利税已扣除。
+- 进度可超过 100%，照实显示，进度条画满并转为成功色。
+- 净投入 ≤ 0（卖出已收回全部投入）时分母无意义，不再计算进度，显示「已回本」；没有任何投入时显示「—」。
+- 与分红摊薄成本的关系：持仓期间 `分红摊薄成本 = 净投入 × (1 − 进度) ÷ 持仓量`，进度 100% 时成本归零，与 `dilutedDividend` 口径自洽。
+- 接口：`GET /api/portfolio` 中每只股票新增 `netInvest`、`dividendPayback`，`summary` 按币种给出同名字段；`dividendPayback` 为小数（0.4 表示 40%），净投入 ≤ 0 时为 `null`。
+
 ## 每股成本变动曲线
 
 持仓表与个股明细里的「每股成本」可点击，弹出该股的成本折线：横轴按交易先后排列，纵轴是每次成交**之后**重算的每股成本，蓝点买入、红点卖出、绿点当前值，橙色虚线为现价参考。
@@ -487,5 +507,6 @@ stock-ledger/
 ## License
 
 [MIT](LICENSE) © 2026 Lonelyzd
+*（内容由AI生成，仅供参考）*
 *（内容由AI生成，仅供参考）*
 *（内容由AI生成，仅供参考）*

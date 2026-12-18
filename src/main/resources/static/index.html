@@ -118,6 +118,7 @@
                     <span>浮动 <b :class="pnlClass(item.unrealizedPnl)">{{ signed(item.unrealizedPnl) }}</b></span>
                     <span>已实现 <b :class="pnlClass(item.realizedPnl)">{{ signed(item.realizedPnl) }}</b></span>
                     <span>分红净额 <b class="pos">{{ money(item.dividendNet) }}</b></span>
+                    <span :title="paybackHint({ netInvest: item.netInvest, dividendNet: item.dividendNet })">分红回本 <b class="pos">{{ paybackPct(item.dividendPayback) }}</b></span>
                     <span class="fee-breakdown">税费拆分：佣金 <b>{{ money(item.commissionTotal) }}</b> · 印花税 <b>{{ money(item.stampTaxTotal) }}</b> · 过户费 <b>{{ money(item.otherFeeTotal) }}</b> · 分红税 <b>{{ money(item.dividendTax) }}</b></span>
                     <el-tag v-if="item.priceMissingCount" size="mini" type="warning" disable-transitions>
                         {{ item.priceMissingCount }} 只未填现价
@@ -303,6 +304,20 @@
                             <span class="pos">{{ money(scope.row.dividendNet) }}</span>
                         </template>
                     </el-table-column>
+                    <el-table-column label="分红回本" width="150" align="right">
+                        <template slot-scope="scope">
+                            <div v-if="scope.row.dividendPayback !== null && scope.row.dividendPayback !== undefined"
+                                 class="payback-cell" :title="paybackHint(scope.row)">
+                                <el-progress :percentage="paybackBar(scope.row.dividendPayback)"
+                                             :stroke-width="6" :show-text="false"
+                                             :status="scope.row.dividendPayback >= 1 ? 'success' : ''"></el-progress>
+                                <span class="payback-text">{{ paybackPct(scope.row.dividendPayback) }}</span>
+                            </div>
+                            <span v-else-if="scope.row.dividendNet > 0" class="pos"
+                                  title="卖出回收已覆盖全部买入花销，不再有净投入，分红回本进度不适用">已回本</span>
+                            <span v-else class="muted" title="净投入 = 买入花销（含费用）− 卖出回收（已扣费用）">—</span>
+                        </template>
+                    </el-table-column>
                     <el-table-column label="年分红(预估)" width="130" align="right">
                         <template slot-scope="scope">
                             <span v-if="forecastById[scope.row.id] && forecastById[scope.row.id].annualDividend > 0"
@@ -391,6 +406,21 @@
                         <div class="detail-stat">
                             <span class="detail-label">分红净额</span>
                             <span class="detail-value pos">{{ money(activeStock.dividendNet) }}</span>
+                        </div>
+                        <div class="detail-stat" :title="'净投入 = 买入花销（含费用）− 卖出回收（已扣费用）'">
+                            <span class="detail-label">净投入</span>
+                            <span class="detail-value">{{ money(activeStock.netInvest) }}</span>
+                        </div>
+                        <div class="detail-stat" :title="paybackHint(activeStock)">
+                            <span class="detail-label">分红回本</span>
+                            <div class="detail-value" v-if="activeStock.dividendPayback !== null && activeStock.dividendPayback !== undefined">
+                                <b class="pos">{{ paybackPct(activeStock.dividendPayback) }}</b>
+                                <el-progress :percentage="paybackBar(activeStock.dividendPayback)" :show-text="false"
+                                             :stroke-width="6" :status="activeStock.dividendPayback >= 1 ? 'success' : ''"
+                                             class="payback-bar-inline"></el-progress>
+                            </div>
+                            <span class="detail-value pos" v-else-if="activeStock.dividendNet > 0">已回本</span>
+                            <span class="detail-value" v-else>—</span>
                         </div>
                         <div class="detail-stat">
                             <span class="detail-label">累计盈亏</span>

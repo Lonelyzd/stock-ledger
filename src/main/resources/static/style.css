@@ -1050,6 +1050,29 @@ body {
     color: #303133;
 }
 
+/* ---------- 分红回本进度 ---------- */
+.payback-cell {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    justify-content: flex-end;
+}
+
+.payback-cell .el-progress {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.payback-text {
+    flex: 0 0 auto;
+    font-variant-numeric: tabular-nums;
+    color: #5a6577;
+}
+
+.payback-bar-inline {
+    margin-top: 4px;
+}
+
 /* ---------- 每股成本变动 ---------- */
 .cost-link {
     cursor: pointer;
