@@ -18,13 +18,18 @@ ENV TZ=Asia/Shanghai \
 
 WORKDIR /app
 COPY --from=build /build/target/stock-ledger.jar /app/app.jar
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 RUN mkdir -p /data \
     && (id -u app >/dev/null 2>&1 || useradd -m -u 10001 app) \
-    && chown -R app:app /app /data
+    && chown -R app:app /app /data \
+    && sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
+    && chmod +x /usr/local/bin/docker-entrypoint.sh
 
-USER app
 VOLUME ["/data"]
 EXPOSE 8080
 
-ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]
+# 入口以 root 启动：先尝试修正挂载数据目录属主并降权到 app 运行；
+# 若挂载卷不支持 chown（如 Windows/macOS 桌面版 bind mount），回退 root 运行，
+# 避免 SQLite 打开 /data/portfolio.db 报 Permission denied。
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]

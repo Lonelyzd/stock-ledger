@@ -74,6 +74,8 @@ docker compose up -d --build
 
 数据库文件落在宿主机 `./data/portfolio.db`，删除容器不影响数据。
 
+> 容器入口会先尝试把挂载目录的属主修正为容器内 `app` 用户再降权运行；若宿主机目录由 root 创建、或 Windows/macOS 挂载盘不支持 `chown`，会自动回退为容器内 root 运行，无需手动 `chmod`。Linux 宿主机也可预先执行 `sudo chown -R 10001:10001 ./data` 以保持非 root 运行。
+
 ### 方式二：只用 Dockerfile
 
 ```bash
