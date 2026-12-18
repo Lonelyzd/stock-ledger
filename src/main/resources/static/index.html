@@ -109,11 +109,16 @@
                         <span class="metric-label">收益率</span>
                         <span class="metric-value" :class="pnlClass(item.returnRate)">{{ pct(item.returnRate) }}</span>
                     </div>
+                    <div class="metric">
+                        <span class="metric-label">交易税费</span>
+                        <span class="metric-value">{{ money(item.feeTotal) }}</span>
+                    </div>
                 </div>
                 <div class="summary-sub">
                     <span>浮动 <b :class="pnlClass(item.unrealizedPnl)">{{ signed(item.unrealizedPnl) }}</b></span>
                     <span>已实现 <b :class="pnlClass(item.realizedPnl)">{{ signed(item.realizedPnl) }}</b></span>
                     <span>分红净额 <b class="pos">{{ money(item.dividendNet) }}</b></span>
+                    <span class="fee-breakdown">税费拆分：佣金 <b>{{ money(item.commissionTotal) }}</b> · 印花税 <b>{{ money(item.stampTaxTotal) }}</b> · 过户费 <b>{{ money(item.otherFeeTotal) }}</b> · 分红税 <b>{{ money(item.dividendTax) }}</b></span>
                     <el-tag v-if="item.priceMissingCount" size="mini" type="warning" disable-transitions>
                         {{ item.priceMissingCount }} 只未填现价
                     </el-tag>
@@ -385,6 +390,15 @@
                         <div class="detail-stat">
                             <span class="detail-label">收益率</span>
                             <span class="detail-value" :class="pnlClass(activeStock.returnRate)">{{ pct(activeStock.returnRate) }}</span>
+                        </div>
+                        <div class="detail-stat detail-stat-wide">
+                            <span class="detail-label">交易税费</span>
+                            <span class="detail-value">{{ money(activeStock.feeTotal) }}</span>
+                            <span class="detail-hint">佣金 {{ money(activeStock.commissionTotal) }} · 印花税 {{ money(activeStock.stampTaxTotal) }} · 过户费 {{ money(activeStock.otherFeeTotal) }}</span>
+                        </div>
+                        <div class="detail-stat">
+                            <span class="detail-label">分红税</span>
+                            <span class="detail-value">{{ money(activeStock.dividendTax) }}</span>
                         </div>
                     </div>
                     <div class="toolbar detail-toolbar">

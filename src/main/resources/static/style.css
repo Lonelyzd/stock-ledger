@@ -124,7 +124,7 @@ body {
 
 .summary-main {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     gap: 12px;
 }
 
@@ -161,6 +161,16 @@ body {
 .summary-sub b {
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+}
+
+.summary-sub .fee-breakdown {
+    color: #909399;
+    font-variant-numeric: tabular-nums;
+}
+
+.summary-sub .fee-breakdown b {
+    font-weight: 600;
+    color: #5a6577;
 }
 
 .empty-card .el-card__body {
@@ -335,6 +345,17 @@ body {
     gap: 4px;
 }
 
+.detail-stat-wide {
+    grid-column: span 2;
+}
+
+.detail-hint {
+    font-size: 11px;
+    line-height: 1.5;
+    color: #a0aec0;
+    font-variant-numeric: tabular-nums;
+}
+
 .detail-label {
     font-size: 12px;
     color: #8492a6;
@@ -365,6 +386,14 @@ body {
     .detail-stats {
         grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
         gap: 10px 12px;
+    }
+
+    .detail-stat-wide {
+        grid-column: span 1;
+    }
+
+    .summary-sub .fee-breakdown {
+        flex-basis: 100%;
     }
 }
 

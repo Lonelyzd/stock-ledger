@@ -83,12 +83,18 @@ public class PortfolioService {
         BigDecimal buyCash = ZERO;
         BigDecimal sellCash = ZERO;
         BigDecimal feeTotal = ZERO;
+        BigDecimal commissionTotal = ZERO;
+        BigDecimal stampTaxTotal = ZERO;
+        BigDecimal otherFeeTotal = ZERO;
 
         for (Trade trade : trades) {
             BigDecimal tradeQty = BigDecimal.valueOf(trade.quantity());
             BigDecimal gross = trade.price().multiply(tradeQty);
             BigDecimal fee = nz(trade.commission()).add(nz(trade.stampTax())).add(nz(trade.otherFee()));
             feeTotal = feeTotal.add(fee);
+            commissionTotal = commissionTotal.add(nz(trade.commission()));
+            stampTaxTotal = stampTaxTotal.add(nz(trade.stampTax()));
+            otherFeeTotal = otherFeeTotal.add(nz(trade.otherFee()));
 
             if (SIDE_BUY.equals(trade.side())) {
                 buyCash = buyCash.add(gross).add(fee);
@@ -163,6 +169,9 @@ public class PortfolioService {
                 money(buyCash),
                 money(sellCash),
                 money(feeTotal),
+                money(commissionTotal),
+                money(stampTaxTotal),
+                money(otherFeeTotal),
                 returnRate,
                 qty.signum() > 0,
                 trades.size(),
@@ -193,6 +202,9 @@ public class PortfolioService {
             acc.buyCash = acc.buyCash.add(m.buyCash());
             acc.sellCash = acc.sellCash.add(m.sellCash());
             acc.feeTotal = acc.feeTotal.add(m.feeTotal());
+            acc.commissionTotal = acc.commissionTotal.add(m.commissionTotal());
+            acc.stampTaxTotal = acc.stampTaxTotal.add(m.stampTaxTotal());
+            acc.otherFeeTotal = acc.otherFeeTotal.add(m.otherFeeTotal());
         }
 
         List<Summary> result = new ArrayList<>();
@@ -203,7 +215,8 @@ public class PortfolioService {
             result.add(new Summary(currency, money(acc.marketValue), money(acc.costAmount),
                     money(acc.unrealized), money(acc.realized), money(acc.dividendGross),
                     money(acc.dividendTax), money(acc.dividendNet), money(acc.total),
-                    money(acc.buyCash), money(acc.sellCash), money(acc.feeTotal), rate,
+                    money(acc.buyCash), money(acc.sellCash), money(acc.feeTotal),
+                    money(acc.commissionTotal), money(acc.stampTaxTotal), money(acc.otherFeeTotal), rate,
                     acc.positionCount, acc.stockCount, acc.priceMissingCount));
         });
         return result;
@@ -221,6 +234,9 @@ public class PortfolioService {
         BigDecimal buyCash = ZERO;
         BigDecimal sellCash = ZERO;
         BigDecimal feeTotal = ZERO;
+        BigDecimal commissionTotal = ZERO;
+        BigDecimal stampTaxTotal = ZERO;
+        BigDecimal otherFeeTotal = ZERO;
         int positionCount;
         int stockCount;
         int priceMissingCount;
