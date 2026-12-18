@@ -245,6 +245,11 @@
                     monthlyAmount: [{ required: true, message: '请填写每月金额', trigger: 'blur' }]
                 },
 
+                /* ---------- 每股成本变动：逐笔交易后的成本折线 ---------- */
+                costHistoryDialogVisible: false,
+                costHistoryLoading: false,
+                costHistory: null,
+
                 /* ---------- 模拟加仓 / 减仓：只做试算，不落库 ---------- */
                 simulateDialogVisible: false,
                 simLoading: false,
@@ -514,6 +519,121 @@
                     return '摊薄成本';
                 }
                 return '平均成本';
+            },
+            /* 成本折线：按交易顺序铺点，清仓点断开；现价与 0 线只作参考 */
+            costChart: function () {
+                var history = this.costHistory;
+                if (!history || !history.points || !history.points.length) {
+                    return null;
+                }
+                var W = 840, H = 260, left = 64, right = 18, top = 14, bottom = 28;
+                var plotWidth = W - left - right;
+                var plotHeight = H - top - bottom;
+                var data = history.points;
+                var values = [];
+                data.forEach(function (p) {
+                    var value = toNumber(p.costPerShare);
+                    if (value !== null) {
+                        values.push(value);
+                    }
+                });
+                var price = toNumber(history.currentPrice);
+                var scale = values.slice();
+                if (price !== null) {
+                    scale.push(price);
+                }
+                if (!scale.length) {
+                    return null;
+                }
+                var min = Math.min.apply(null, scale);
+                var max = Math.max.apply(null, scale);
+                if (max === min) {
+                    var base = Math.abs(min) > 0 ? Math.abs(min) * 0.1 : 1;
+                    min -= base;
+                    max += base;
+                }
+                var span = max - min;
+                min -= span * 0.12;
+                max += span * 0.12;
+                var count = data.length;
+                var self = this;
+
+                function yOf(value) {
+                    return top + (max - value) / (max - min) * plotHeight;
+                }
+                function xOf(index) {
+                    return count === 1 ? left + plotWidth / 2 : left + plotWidth * index / (count - 1);
+                }
+
+                var lines = [], areas = [], points = [], segment = [];
+                function flush() {
+                    if (!segment.length) {
+                        return;
+                    }
+                    var d = segment.map(function (pt, k) {
+                        return (k ? 'L' : 'M') + pt.x.toFixed(1) + ' ' + pt.y.toFixed(1);
+                    }).join(' ');
+                    lines.push(d);
+                    if (segment.length > 1) {
+                        var bottomY = (top + plotHeight).toFixed(1);
+                        areas.push(d + ' L' + segment[segment.length - 1].x.toFixed(1) + ' ' + bottomY
+                            + ' L' + segment[0].x.toFixed(1) + ' ' + bottomY + ' Z');
+                    }
+                    segment = [];
+                }
+
+                data.forEach(function (p, index) {
+                    var value = toNumber(p.costPerShare);
+                    if (value === null) {
+                        flush();
+                        return;
+                    }
+                    var point = {
+                        x: xOf(index),
+                        y: yOf(value),
+                        value: value,
+                        current: !!p.current,
+                        color: p.side === 'sell' ? '#f56c6c' : (p.side === 'buy' ? '#409eff' : '#67c23a'),
+                        title: (p.date || '') + ' ' + self.sideLabel(p.side)
+                            + (p.quantity ? ' ' + p.quantity + ' 股' : '')
+                            + ' · 每股成本 ' + value.toFixed(4)
+                    };
+                    segment.push(point);
+                    points.push(point);
+                });
+                flush();
+
+                var yTicks = [];
+                for (var k = 0; k < 4; k++) {
+                    var tickValue = max - (max - min) * k / 3;
+                    yTicks.push({ y: yOf(tickValue), text: tickValue.toFixed(4) });
+                }
+                var xLabels = [];
+                var step = Math.max(1, Math.ceil(count / 6));
+                for (var i = 0; i < count; i += step) {
+                    xLabels.push({
+                        x: xOf(i),
+                        text: data[i].date || '',
+                        anchor: i === 0 ? 'start' : 'middle'
+                    });
+                }
+                if (!xLabels.length || xLabels[xLabels.length - 1].x < xOf(count - 1) - 1) {
+                    xLabels.push({ x: xOf(count - 1), text: data[count - 1].date || '', anchor: 'end' });
+                }
+
+                return {
+                    width: W,
+                    height: H,
+                    plot: { left: left, top: top, width: plotWidth, height: plotHeight },
+                    lines: lines,
+                    areas: areas,
+                    points: points,
+                    yTicks: yTicks,
+                    xLabels: xLabels,
+                    zeroY: (min < 0 && max > 0) ? yOf(0) : null,
+                    priceY: (price !== null && price >= min && price <= max) ? yOf(price) : null,
+                    priceText: price === null ? '' : price.toFixed(4)
+                };
             },
             costBasisHint: function () {
                 if (this.costBasis === 'dilutedDividend') {
@@ -1411,6 +1531,51 @@
                         self.$message.error('删除失败：' + (error.message || error));
                     }
                 });
+            },
+
+            /* ---------- 每股成本变动 ---------- */
+            openCostHistory: function (row) {
+                if (!row || !row.id) {
+                    return;
+                }
+                this.costHistoryDialogVisible = true;
+                this.costHistory = null;
+                this.loadCostHistory(row.id);
+            },
+            loadCostHistory: function (stockId) {
+                var self = this;
+                self.costHistoryLoading = true;
+                return request('/api/stocks/' + stockId + '/cost-history')
+                    .then(function (data) {
+                        self.costHistory = data;
+                    })
+                    .catch(function (error) {
+                        self.$message.error('成本变动加载失败：' + error.message);
+                    })
+                    .then(function () {
+                        self.costHistoryLoading = false;
+                    });
+            },
+            basisLabel: function (code) {
+                if (code === 'dilutedDividend') {
+                    return '分红摊薄成本';
+                }
+                if (code === 'diluted') {
+                    return '摊薄成本';
+                }
+                return '平均成本';
+            },
+            sideLabel: function (side) {
+                if (side === 'buy') {
+                    return '买入';
+                }
+                if (side === 'sell') {
+                    return '卖出';
+                }
+                return '当前';
+            },
+            costRowClass: function (context) {
+                return context && context.row && context.row.current ? 'cost-row-current' : '';
             },
 
             /* ---------- 模拟加仓 / 减仓 ---------- */

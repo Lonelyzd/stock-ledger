@@ -271,7 +271,13 @@
                         </template>
                     </el-table-column>
                     <el-table-column :label="costBasisLabel" width="110" align="right">
-                        <template slot-scope="scope">{{ money(scope.row.avgCost, 4) }}</template>
+                        <template slot-scope="scope">
+                            <span v-if="scope.row.avgCost !== null && scope.row.avgCost !== undefined"
+                                  class="cost-link" title="查看每笔交易后的成本变动" @click="openCostHistory(scope.row)">
+                                {{ money(scope.row.avgCost, 4) }}<i class="el-icon-data-line cost-link-icon"></i>
+                            </span>
+                            <span v-else class="muted">—</span>
+                        </template>
                     </el-table-column>
                     <el-table-column label="持仓成本" width="130" align="right">
                         <template slot-scope="scope">{{ money(scope.row.costAmount) }}</template>
@@ -362,7 +368,9 @@
                         </div>
                         <div class="detail-stat">
                             <span class="detail-label">{{ costBasisLabel }}</span>
-                            <span class="detail-value">{{ money(activeStock.avgCost, 4) }}</span>
+                            <span class="detail-value cost-link" v-if="activeStock.avgCost !== null && activeStock.avgCost !== undefined"
+                                  title="查看每笔交易后的成本变动" @click="openCostHistory(activeStock)">{{ money(activeStock.avgCost, 4) }}<i class="el-icon-data-line cost-link-icon"></i></span>
+                            <span class="detail-value" v-else>—</span>
                         </div>
                         <div class="detail-stat">
                             <span class="detail-label">持仓成本</span>
@@ -1056,6 +1064,106 @@
         </div>
         <span slot="footer">
             <el-button size="small" @click="simulateDialogVisible = false">关闭</el-button>
+        </span>
+    </el-dialog>
+
+    <!-- 每股成本变动：逐笔交易后的成本折线，口径跟随账户设置 -->
+    <el-dialog title="每股成本变动" :visible.sync="costHistoryDialogVisible" width="880px"
+               :close-on-click-modal="false" @closed="costHistory = null">
+        <div class="cost-history-head" v-if="costHistory">
+            <span class="sim-target-name">{{ costHistory.name }}</span>
+            <span class="muted">
+                {{ costHistory.code }} · {{ costHistory.currency }} ·
+                {{ basisLabel(costHistory.costBasis) }} · {{ costHistory.tradeCount }} 笔交易
+            </span>
+        </div>
+        <div v-loading="costHistoryLoading" class="cost-history-body">
+            <p v-if="costHistory && !costHistory.tradeCount" class="muted cost-history-empty">
+                这只股票还没有交易记录，记一笔买入后就能看到成本曲线。
+            </p>
+            <template v-else-if="costHistory">
+                <div class="cost-chart" v-if="costChart">
+                    <svg class="cost-chart-svg" :viewBox="'0 0 ' + costChart.width + ' ' + costChart.height"
+                         preserveAspectRatio="xMidYMid meet">
+                        <line v-for="(tick, idx) in costChart.yTicks" :key="'g' + idx"
+                              :x1="costChart.plot.left" :x2="costChart.plot.left + costChart.plot.width"
+                              :y1="tick.y" :y2="tick.y" stroke="#ebeef5" stroke-dasharray="3 3"></line>
+                        <text v-for="(tick, idx) in costChart.yTicks" :key="'t' + idx"
+                              :x="costChart.plot.left - 8" :y="tick.y + 4" text-anchor="end"
+                              class="cost-chart-axis">{{ tick.text }}</text>
+                        <line v-if="costChart.zeroY !== null"
+                              :x1="costChart.plot.left" :x2="costChart.plot.left + costChart.plot.width"
+                              :y1="costChart.zeroY" :y2="costChart.zeroY" stroke="#c0c4cc" stroke-dasharray="4 3"></line>
+                        <text v-if="costChart.zeroY !== null" :x="costChart.plot.left + costChart.plot.width"
+                              :y="costChart.zeroY - 5" text-anchor="end" class="cost-chart-note">0</text>
+                        <line v-if="costChart.priceY !== null"
+                              :x1="costChart.plot.left" :x2="costChart.plot.left + costChart.plot.width"
+                              :y1="costChart.priceY" :y2="costChart.priceY" stroke="#e6a23c" stroke-dasharray="6 4"></line>
+                        <text v-if="costChart.priceY !== null" :x="costChart.plot.left + costChart.plot.width"
+                              :y="costChart.priceY - 5" text-anchor="end" class="cost-chart-price">
+                            现价 {{ costChart.priceText }}
+                        </text>
+                        <path v-for="(area, idx) in costChart.areas" :key="'a' + idx" :d="area"
+                              fill="rgba(64,158,255,0.08)" stroke="none"></path>
+                        <path v-for="(line, idx) in costChart.lines" :key="'l' + idx" :d="line"
+                              fill="none" stroke="#409eff" stroke-width="2" stroke-linejoin="round"
+                              stroke-linecap="round"></path>
+                        <circle v-for="(point, idx) in costChart.points" :key="'p' + idx"
+                                :cx="point.x" :cy="point.y" :r="point.current ? 4 : 2.6"
+                                :fill="point.color" :stroke="#fff" stroke-width="1">
+                            <title>{{ point.title }}</title>
+                        </circle>
+                        <text v-for="(label, idx) in costChart.xLabels" :key="'x' + idx"
+                              :x="label.x" :y="costChart.height - 10" :text-anchor="label.anchor"
+                              class="cost-chart-axis">{{ label.text }}</text>
+                    </svg>
+                </div>
+                <p class="muted cost-chart-hint">
+                    横轴按交易先后排列；蓝点为买入，红点为卖出，绿点为按全部交易与分红算出的当前值。清仓期间没有「每股成本」，曲线断开。
+                    <span v-if="costHistory.costBasis === 'dilutedDividend'">分红按到账日计入，只冲减其后各笔的成本，不会回溯改写更早的点。</span>
+                </p>
+                <el-table :data="costHistory.points" size="small" border max-height="320"
+                          class="data-table cost-history-table" :row-class-name="costRowClass">
+                    <el-table-column label="日期" width="110">
+                        <template slot-scope="scope">
+                            <span>{{ scope.row.date || '—' }}</span>
+                            <el-tag v-if="scope.row.current" size="mini" type="success" disable-transitions>当前</el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="操作" width="80">
+                        <template slot-scope="scope">
+                            <el-tag size="mini" :type="scope.row.side === 'sell' ? 'danger' : (scope.row.side === 'buy' ? '' : 'success')"
+                                    disable-transitions>{{ sideLabel(scope.row.side) }}</el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="成交价" width="100" align="right">
+                        <template slot-scope="scope">{{ scope.row.price === null ? '—' : money(scope.row.price, 4) }}</template>
+                    </el-table-column>
+                    <el-table-column label="数量" width="90" align="right">
+                        <template slot-scope="scope">{{ scope.row.quantity ? money(scope.row.quantity, 0) : '—' }}</template>
+                    </el-table-column>
+                    <el-table-column label="持仓" width="100" align="right">
+                        <template slot-scope="scope">{{ money(scope.row.positionAfter, 0) }}</template>
+                    </el-table-column>
+                    <el-table-column label="每股成本" width="110" align="right">
+                        <template slot-scope="scope">
+                            <strong v-if="scope.row.costPerShare !== null">{{ money(scope.row.costPerShare, 4) }}</strong>
+                            <span v-else class="muted">—</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="持仓成本" width="120" align="right">
+                        <template slot-scope="scope">{{ money(scope.row.costAmount) }}</template>
+                    </el-table-column>
+                    <el-table-column label="已实现盈亏" align="right">
+                        <template slot-scope="scope">
+                            <span :class="pnlClass(scope.row.realizedPnl)">{{ signed(scope.row.realizedPnl) }}</span>
+                        </template>
+                    </el-table-column>
+                </el-table>
+            </template>
+        </div>
+        <span slot="footer">
+            <el-button size="small" @click="costHistoryDialogVisible = false">关闭</el-button>
         </span>
     </el-dialog>
 

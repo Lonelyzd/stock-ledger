@@ -6,6 +6,7 @@ import com.lonelyzd.stockledger.domain.Dividend;
 import com.lonelyzd.stockledger.domain.Stock;
 import com.lonelyzd.stockledger.domain.Trade;
 import com.lonelyzd.stockledger.domain.UserSettings;
+import com.lonelyzd.stockledger.dto.CostHistoryResponse;
 import com.lonelyzd.stockledger.dto.DividendRequest;
 import com.lonelyzd.stockledger.dto.ImportPayload;
 import com.lonelyzd.stockledger.dto.ImportResult;
@@ -31,6 +32,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -83,6 +85,62 @@ public class PortfolioService {
                     basis));
         }
         return new PortfolioResponse(metrics, summarize(metrics), trades, dividends, basis.code());
+    }
+
+    /**
+     * 单股成本变动序列：逐笔重放交易，每笔成交后按账户当前成本口径重算持仓与每股成本。
+     *
+     * <p>实现上直接对交易前缀调用 {@link #compute}，因此与持仓列表用的是同一套算法，不会出现两套口径。
+     * 分红按到账日（缺失时退回除权日）不晚于该笔交易日才计入，避免未来分红提前冲减历史成本；
+     * 末尾追加一个 side=current 的点，按全部交易与分红计算，保证终点与持仓列表一致。
+     */
+    public CostHistoryResponse costHistory(long userId, long stockId) {
+        Stock stock = requireStock(userId, stockId);
+        List<Trade> trades = repo.findTradesByStock(userId, stockId);
+        List<Dividend> dividends = new ArrayList<>(repo.findDividendsByStock(userId, stockId));
+        dividends.sort(Comparator.comparing((Dividend d) -> {
+            String date = effectiveDate(d);
+            return date == null ? "" : date;
+        }));
+        CostBasis basis = userPrefs.costBasis(userId);
+
+        List<CostHistoryResponse.Point> points = new ArrayList<>();
+        List<Dividend> dividendPrefix = new ArrayList<>();
+        int cursor = 0;
+        for (int i = 0; i < trades.size(); i++) {
+            Trade trade = trades.get(i);
+            String tradeDate = blankToNull(trade.tradeDate());
+            while (cursor < dividends.size()) {
+                String payDate = effectiveDate(dividends.get(cursor));
+                if (payDate == null || tradeDate == null || payDate.compareTo(tradeDate) <= 0) {
+                    dividendPrefix.add(dividends.get(cursor));
+                    cursor++;
+                } else {
+                    break;
+                }
+            }
+            StockMetrics snapshot = compute(stock, trades.subList(0, i + 1), dividendPrefix, basis);
+            points.add(new CostHistoryResponse.Point(
+                    tradeDate, trade.id(), trade.side(), trade.quantity(), trade.price(),
+                    snapshot.quantity(), snapshot.avgCost(), snapshot.costAmount(),
+                    snapshot.realizedPnl(), false));
+        }
+
+        StockMetrics current = compute(stock, trades, dividends, basis);
+        String today = LocalDate.now().toString();
+        points.add(new CostHistoryResponse.Point(
+                today, null, "current", null, null,
+                current.quantity(), current.avgCost(), current.costAmount(),
+                current.realizedPnl(), true));
+
+        return new CostHistoryResponse(stock.id(), stock.code(), stock.name(), stock.currency(),
+                basis.code(), normalizePrice(stock.currentPrice()), trades.size(), today, points);
+    }
+
+    /** 分红计入成本的时点：优先到账日，缺失时用除权日 */
+    private static String effectiveDate(Dividend dividend) {
+        String payDate = blankToNull(dividend.payDate());
+        return payDate != null ? payDate : blankToNull(dividend.exDate());
     }
 
     /**
@@ -464,8 +522,11 @@ public class PortfolioService {
                 metrics.marketValue(), metrics.unrealizedPnl(), metrics.realizedPnl());
     }
 
-    /** 行情价格统一保留 4 位小数并去掉多余的零，避免 1E+3 之类的科学计数写法入库。 */
+    /** 行情价格统一保留 4 位小数并去掉多余的零，避免 1E+3 之类的科学计数写法入库；未填现价时原样返回 null。 */
     private static BigDecimal normalizePrice(BigDecimal price) {
+        if (price == null) {
+            return null;
+        }
         return new BigDecimal(price.setScale(4, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString());
     }
 

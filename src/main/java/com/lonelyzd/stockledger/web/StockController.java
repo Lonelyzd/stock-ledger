@@ -1,5 +1,6 @@
 package com.lonelyzd.stockledger.web;
 
+import com.lonelyzd.stockledger.dto.CostHistoryResponse;
 import com.lonelyzd.stockledger.dto.PriceRequest;
 import com.lonelyzd.stockledger.dto.Quote;
 import com.lonelyzd.stockledger.dto.RefreshResult;
@@ -53,6 +54,14 @@ public class StockController {
                                       @RequestParam(value = "limit", defaultValue = "10") int limit) {
         List<StockSuggestion> items = lookupService.search(keyword, limit);
         return Map.of("items", items);
+    }
+
+    /**
+     * 单股成本变动序列，供持仓列表点击「每股成本」后画折线图。
+     */
+    @GetMapping("/{id}/cost-history")
+    public CostHistoryResponse costHistory(@RequestAttribute("userId") long userId, @PathVariable long id) {
+        return service.costHistory(userId, id);
     }
 
     @PostMapping

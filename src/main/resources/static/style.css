@@ -1049,3 +1049,82 @@ body {
     font-weight: 600;
     color: #303133;
 }
+
+/* ---------- 每股成本变动 ---------- */
+.cost-link {
+    cursor: pointer;
+    border-bottom: 1px dashed rgba(64, 158, 255, 0.55);
+    color: #409eff;
+    line-height: 1.2;
+}
+
+.cost-link:hover {
+    color: #1f6fd0;
+    border-bottom-color: #1f6fd0;
+}
+
+.cost-link-icon {
+    margin-left: 3px;
+    font-size: 12px;
+    opacity: 0.75;
+}
+
+.cost-history-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+    font-size: 13px;
+}
+
+.cost-history-body {
+    min-height: 120px;
+}
+
+.cost-history-empty {
+    padding: 40px 0;
+    text-align: center;
+}
+
+.cost-chart {
+    border: 1px solid #ebeef5;
+    border-radius: 6px;
+    background: #fdfefe;
+    padding: 4px 2px 0;
+}
+
+.cost-chart-svg {
+    display: block;
+    width: 100%;
+    height: 260px;
+}
+
+.cost-chart-axis {
+    font-size: 11px;
+    fill: #909399;
+}
+
+.cost-chart-note {
+    font-size: 10px;
+    fill: #c0c4cc;
+}
+
+.cost-chart-price {
+    font-size: 11px;
+    fill: #e6a23c;
+}
+
+.cost-chart-hint {
+    margin: 8px 2px 10px;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.cost-history-table .el-tag {
+    margin-left: 4px;
+}
+
+.cost-history-table .cost-row-current td {
+    background: #f0f9eb !important;
+}
