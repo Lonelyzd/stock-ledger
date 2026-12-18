@@ -1128,3 +1128,42 @@ body {
 .cost-history-table .cost-row-current td {
     background: #f0f9eb !important;
 }
+
+/* 兜底错误提示：正常时不显示，脚本异常时避免整页白屏难以排查 */
+.boot-error {
+    position: fixed;
+    inset: 0;
+    z-index: 4000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.94);
+}
+
+.boot-error-card {
+    max-width: 560px;
+    padding: 22px 26px;
+    border: 1px solid #fbc4c4;
+    border-radius: 10px;
+    background: #fff6f6;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+}
+
+.boot-error-card h4 {
+    margin: 0 0 10px;
+    font-size: 16px;
+    color: #c45656;
+}
+
+.boot-error-card p {
+    margin: 0 0 8px;
+    font-size: 13px;
+    line-height: 1.7;
+    color: #5c3b3b;
+    word-break: break-all;
+}
+
+.boot-error-card .boot-error-tip {
+    margin-bottom: 0;
+    color: #9a7b7b;
+}

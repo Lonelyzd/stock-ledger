@@ -6,6 +6,18 @@
         window.Vue.use(window.ELEMENT);
     }
 
+    // 渲染阶段异常统一兜底：打印原始错误并提示，避免整页无声白屏
+    if (window.Vue && window.Vue.config) {
+        window.Vue.config.errorHandler = function (error) {
+            if (window.console && console.error) {
+                console.error('Vue error', error);
+            }
+            if (window.stockLedgerShowError) {
+                window.stockLedgerShowError('渲染错误：' + ((error && error.message) || error));
+            }
+        };
+    }
+
     // 401 统一回调，由 Vue 实例注册，用于切回登录界面
     var unauthorizedHandler = null;
 
@@ -522,6 +534,18 @@
             },
             /* 成本折线：按交易顺序铺点，清仓点断开；现价与 0 线只作参考 */
             costChart: function () {
+                /* 任何绘图异常都只让弹窗降级为无图，不允许影响整体页面渲染 */
+                try {
+                    /* buildCostChart 是计算属性，这里按属性读取（不能加括号调用） */
+                    return this.buildCostChart;
+                } catch (error) {
+                    if (window.console && console.error) {
+                        console.error('costChart failed', error);
+                    }
+                    return null;
+                }
+            },
+            buildCostChart: function () {
                 var history = this.costHistory;
                 if (!history || !history.points || !history.points.length) {
                     return null;
@@ -634,6 +658,62 @@
                     priceY: (price !== null && price >= min && price <= max) ? yOf(price) : null,
                     priceText: price === null ? '' : price.toFixed(4)
                 };
+            },
+            /* 用字符串拼出 SVG 再 v-html 注入：避免内联 SVG 模板影响整页渲染 */
+            costChartSvg: function () {
+                var chart = this.costChart;
+                if (!chart) {
+                    return '';
+                }
+                function esc(value) {
+                    return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, function (c) {
+                        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+                    });
+                }
+                function round(value) {
+                    return Number(value).toFixed(1);
+                }
+                var left = chart.plot.left;
+                var right = chart.plot.left + chart.plot.width;
+                var out = ['<svg class="cost-chart-svg" viewBox="0 0 ' + chart.width + ' ' + chart.height
+                    + '" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">'];
+                chart.yTicks.forEach(function (tick) {
+                    var y = round(tick.y);
+                    out.push('<line x1="' + round(left) + '" x2="' + round(right) + '" y1="' + y + '" y2="' + y
+                        + '" stroke="#ebeef5" stroke-dasharray="3 3"></line>');
+                    out.push('<text x="' + round(left - 8) + '" y="' + round(tick.y + 4)
+                        + '" text-anchor="end" class="cost-chart-axis">' + esc(tick.text) + '</text>');
+                });
+                if (chart.zeroY !== null) {
+                    out.push('<line x1="' + round(left) + '" x2="' + round(right) + '" y1="' + round(chart.zeroY)
+                        + '" y2="' + round(chart.zeroY) + '" stroke="#c0c4cc" stroke-dasharray="4 3"></line>');
+                    out.push('<text x="' + round(right) + '" y="' + round(chart.zeroY - 5)
+                        + '" text-anchor="end" class="cost-chart-note">0</text>');
+                }
+                if (chart.priceY !== null) {
+                    out.push('<line x1="' + round(left) + '" x2="' + round(right) + '" y1="' + round(chart.priceY)
+                        + '" y2="' + round(chart.priceY) + '" stroke="#e6a23c" stroke-dasharray="6 4"></line>');
+                    out.push('<text x="' + round(right) + '" y="' + round(chart.priceY - 5)
+                        + '" text-anchor="end" class="cost-chart-price">现价 ' + esc(chart.priceText) + '</text>');
+                }
+                chart.areas.forEach(function (area) {
+                    out.push('<path d="' + esc(area) + '" fill="rgba(64,158,255,0.08)" stroke="none"></path>');
+                });
+                chart.lines.forEach(function (line) {
+                    out.push('<path d="' + esc(line) + '" fill="none" stroke="#409eff" stroke-width="2"'
+                        + ' stroke-linejoin="round" stroke-linecap="round"></path>');
+                });
+                chart.points.forEach(function (point) {
+                    out.push('<circle cx="' + round(point.x) + '" cy="' + round(point.y) + '" r="'
+                        + (point.current ? 4 : 2.6) + '" fill="' + esc(point.color)
+                        + '" stroke="#fff" stroke-width="1"><title>' + esc(point.title) + '</title></circle>');
+                });
+                chart.xLabels.forEach(function (label) {
+                    out.push('<text x="' + round(label.x) + '" y="' + (chart.height - 10) + '" text-anchor="'
+                        + esc(label.anchor) + '" class="cost-chart-axis">' + esc(label.text) + '</text>');
+                });
+                out.push('</svg>');
+                return out.join('');
             },
             costBasisHint: function () {
                 if (this.costBasis === 'dilutedDividend') {

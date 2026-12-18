@@ -1082,42 +1082,7 @@
                 这只股票还没有交易记录，记一笔买入后就能看到成本曲线。
             </p>
             <template v-else-if="costHistory">
-                <div class="cost-chart" v-if="costChart">
-                    <svg class="cost-chart-svg" :viewBox="'0 0 ' + costChart.width + ' ' + costChart.height"
-                         preserveAspectRatio="xMidYMid meet">
-                        <line v-for="(tick, idx) in costChart.yTicks" :key="'g' + idx"
-                              :x1="costChart.plot.left" :x2="costChart.plot.left + costChart.plot.width"
-                              :y1="tick.y" :y2="tick.y" stroke="#ebeef5" stroke-dasharray="3 3"></line>
-                        <text v-for="(tick, idx) in costChart.yTicks" :key="'t' + idx"
-                              :x="costChart.plot.left - 8" :y="tick.y + 4" text-anchor="end"
-                              class="cost-chart-axis">{{ tick.text }}</text>
-                        <line v-if="costChart.zeroY !== null"
-                              :x1="costChart.plot.left" :x2="costChart.plot.left + costChart.plot.width"
-                              :y1="costChart.zeroY" :y2="costChart.zeroY" stroke="#c0c4cc" stroke-dasharray="4 3"></line>
-                        <text v-if="costChart.zeroY !== null" :x="costChart.plot.left + costChart.plot.width"
-                              :y="costChart.zeroY - 5" text-anchor="end" class="cost-chart-note">0</text>
-                        <line v-if="costChart.priceY !== null"
-                              :x1="costChart.plot.left" :x2="costChart.plot.left + costChart.plot.width"
-                              :y1="costChart.priceY" :y2="costChart.priceY" stroke="#e6a23c" stroke-dasharray="6 4"></line>
-                        <text v-if="costChart.priceY !== null" :x="costChart.plot.left + costChart.plot.width"
-                              :y="costChart.priceY - 5" text-anchor="end" class="cost-chart-price">
-                            现价 {{ costChart.priceText }}
-                        </text>
-                        <path v-for="(area, idx) in costChart.areas" :key="'a' + idx" :d="area"
-                              fill="rgba(64,158,255,0.08)" stroke="none"></path>
-                        <path v-for="(line, idx) in costChart.lines" :key="'l' + idx" :d="line"
-                              fill="none" stroke="#409eff" stroke-width="2" stroke-linejoin="round"
-                              stroke-linecap="round"></path>
-                        <circle v-for="(point, idx) in costChart.points" :key="'p' + idx"
-                                :cx="point.x" :cy="point.y" :r="point.current ? 4 : 2.6"
-                                :fill="point.color" :stroke="#fff" stroke-width="1">
-                            <title>{{ point.title }}</title>
-                        </circle>
-                        <text v-for="(label, idx) in costChart.xLabels" :key="'x' + idx"
-                              :x="label.x" :y="costChart.height - 10" :text-anchor="label.anchor"
-                              class="cost-chart-axis">{{ label.text }}</text>
-                    </svg>
-                </div>
+                <div class="cost-chart" v-if="costChartSvg" v-html="costChartSvg"></div>
                 <p class="muted cost-chart-hint">
                     横轴按交易先后排列；蓝点为买入，红点为卖出，绿点为按全部交易与分红算出的当前值。清仓期间没有「每股成本」，曲线断开。
                     <span v-if="costHistory.costBasis === 'dilutedDividend'">分红按到账日计入，只冲减其后各笔的成本，不会回溯改写更早的点。</span>
@@ -1373,6 +1338,42 @@
     </el-dialog>
 </div>
 
+<div id="boot-error" class="boot-error" style="display:none;">
+    <div class="boot-error-card">
+        <h4>页面加载出现问题</h4>
+        <p id="boot-error-text"></p>
+        <p class="boot-error-tip">按 F5 重新加载；若仍失败，请把这段文字反馈给开发者。</p>
+    </div>
+</div>
+<script>
+    /* 兜底错误展示：脚本报错时至少能看见原因，而不是整页白屏 */
+    (function () {
+        function show(message) {
+            var box = document.getElementById('boot-error');
+            var text = document.getElementById('boot-error-text');
+            if (!box || !text) {
+                return;
+            }
+            text.textContent = String(message || '未知错误');
+            box.style.display = 'flex';
+        }
+        window.addEventListener('error', function (event) {
+            var target = event && event.target;
+            if (target && target.tagName === 'SCRIPT') {
+                show('脚本加载失败：' + (target.getAttribute('src') || '内联脚本'));
+                return;
+            }
+            if (event && event.message) {
+                show('运行错误：' + event.message);
+            }
+        }, true);
+        window.addEventListener('unhandledrejection', function (event) {
+            var reason = event && event.reason;
+            show('请求异常：' + ((reason && reason.message) || reason));
+        });
+        window.stockLedgerShowError = show;
+    })();
+</script>
 <script src="/vendor/vue.min.js"></script>
 <script src="/vendor/element-ui/index.js"></script>
 <script src="/app.js"></script>
