@@ -12,6 +12,8 @@ import com.lonelyzd.stockledger.dto.PortfolioResponse;
 import com.lonelyzd.stockledger.dto.PriceRequest;
 import com.lonelyzd.stockledger.dto.Quote;
 import com.lonelyzd.stockledger.dto.RefreshResult;
+import com.lonelyzd.stockledger.dto.SimulateRequest;
+import com.lonelyzd.stockledger.dto.SimulateResponse;
 import com.lonelyzd.stockledger.dto.StockMetrics;
 import com.lonelyzd.stockledger.dto.StockRequest;
 import com.lonelyzd.stockledger.dto.Summary;
@@ -362,6 +364,67 @@ public class PortfolioService {
             updated++;
         }
         return new RefreshResult(stocks.size(), updated, failed.size(), List.copyOf(failed), day);
+    }
+
+    // ==================== 模拟加仓 / 减仓 ====================
+
+    /**
+     * 模拟一笔买入或卖出，返回成交前后的持仓快照，不落库。
+     * 费用口径与真实下单一致：未填费用时按账户对应市场的费率试算，关闭自动算费时按 0 计。
+     */
+    @Transactional(readOnly = true)
+    public SimulateResponse simulateTrade(long userId, long stockId, SimulateRequest req) {
+        Stock stock = requireStock(userId, stockId);
+        String side = normalizeSide(req.side());
+        long simQty = req.quantity();
+        if (simQty < 1) {
+            throw new ApiException("数量至少为 1 股");
+        }
+
+        List<Trade> trades = repo.findTradesByStock(userId, stockId);
+        StockMetrics before = compute(stock, trades, List.of());
+        if (SIDE_SELL.equals(side) && simQty > before.quantity()) {
+            throw new ApiException("卖出数量不能超过当前持仓 " + before.quantity() + " 股");
+        }
+
+        BigDecimal price = req.price();
+        BigDecimal amount = price.multiply(BigDecimal.valueOf(simQty));
+        FeeSettingsService.FeeQuote fee = resolveSimulatedFee(userId, req, side, stock.market(), amount);
+
+        List<Trade> simulated = new ArrayList<>(trades);
+        simulated.add(new Trade(null, stockId, today(), side, price, simQty,
+                fee.commission(), fee.stampTax(), fee.transferFee(), "模拟", null));
+        StockMetrics after = compute(stock, simulated, List.of());
+
+        BigDecimal feeTotal = nz(fee.commission()).add(nz(fee.stampTax())).add(nz(fee.transferFee()));
+        BigDecimal avgCostDelta = after.avgCost() == null || before.avgCost() == null
+                ? null
+                : money(after.avgCost().subtract(before.avgCost()));
+        return new SimulateResponse(
+                side, normalizePrice(price), simQty, money(amount),
+                money(fee.commission()), money(fee.stampTax()), money(fee.transferFee()), money(feeTotal),
+                snapshot(before), snapshot(after),
+                avgCostDelta,
+                money(after.marketValue().subtract(before.marketValue())),
+                money(after.realizedPnl().subtract(before.realizedPnl())));
+    }
+
+    private FeeSettingsService.FeeQuote resolveSimulatedFee(long userId, SimulateRequest req, String side,
+                                                            String stockMarket, BigDecimal amount) {
+        boolean manual = req.commission() != null || req.stampTax() != null || req.otherFee() != null;
+        if (manual) {
+            return new FeeSettingsService.FeeQuote(nz(req.commission()), nz(req.stampTax()), nz(req.otherFee()));
+        }
+        UserSettings settings = feeSettings.effective(userId, stockMarket);
+        if (!settings.autoFee()) {
+            return new FeeSettingsService.FeeQuote(ZERO, ZERO, ZERO);
+        }
+        return feeSettings.quote(settings, side, amount, stockMarket);
+    }
+
+    private static SimulateResponse.Snapshot snapshot(StockMetrics metrics) {
+        return new SimulateResponse.Snapshot(metrics.quantity(), metrics.avgCost(), metrics.costAmount(),
+                metrics.marketValue(), metrics.unrealizedPnl(), metrics.realizedPnl());
     }
 
     /** 行情价格统一保留 4 位小数并去掉多余的零，避免 1E+3 之类的科学计数写法入库。 */

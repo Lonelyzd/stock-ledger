@@ -234,6 +234,20 @@
                 goalEditRules: {
                     name: [{ required: true, message: '请填写目标名称', trigger: 'blur' }],
                     monthlyAmount: [{ required: true, message: '请填写每月金额', trigger: 'blur' }]
+                },
+
+                /* ---------- 模拟加仓 / 减仓：只做试算，不落库 ---------- */
+                simulateDialogVisible: false,
+                simLoading: false,
+                simResult: null,
+                simForm: {
+                    side: 'buy',
+                    price: null,
+                    quantity: 100,
+                    autoFee: true,
+                    commission: 0,
+                    stampTax: 0,
+                    otherFee: 0
                 }
             };
         },
@@ -348,6 +362,81 @@
                 });
             },
             /* 当前下钻的股票；股票被删除或数据未加载时为 null */
+            /* 模拟弹窗使用的市场口径：与费率设置同一套归一化，ETF 归入「基金」 */
+            simMarket: function () {
+                return this.feeMarket(this.activeStock ? this.activeStock.market : 'A股');
+            },
+            /* 模拟结果转成「模拟前 / 模拟后 / 变化」三列，数字格式与页面其他位置保持一致 */
+            simRows: function () {
+                var self = this;
+                var result = self.simResult;
+                if (!result) {
+                    return [];
+                }
+                var before = result.before || {};
+                var after = result.after || {};
+                var diff = function (field) {
+                    var left = toNumber(after[field]);
+                    var right = toNumber(before[field]);
+                    if (left === null || right === null) {
+                        return null;
+                    }
+                    return round2(left - right);
+                };
+                var deltaText = function (value) {
+                    if (value === null || value === undefined) {
+                        return '—';
+                    }
+                    var number = toNumber(value);
+                    if (number === null) {
+                        return '—';
+                    }
+                    return (number > 0 ? '+' : '') + self.money(number);
+                };
+                var priceText = function (value) {
+                    return self.money(value, 4);
+                };
+                return [
+                    {
+                        label: '持仓数量（股）',
+                        before: before.quantity === undefined ? '—' : String(before.quantity),
+                        after: after.quantity === undefined ? '—' : String(after.quantity),
+                        delta: (before.quantity === undefined || after.quantity === undefined)
+                            ? '—'
+                            : ((after.quantity - before.quantity > 0 ? '+' : '') + (after.quantity - before.quantity))
+                    },
+                    {
+                        label: '成本价 / 保本价',
+                        before: priceText(before.avgCost),
+                        after: priceText(after.avgCost),
+                        delta: deltaText(result.avgCostDelta)
+                    },
+                    {
+                        label: '持仓成本',
+                        before: self.money(before.costAmount),
+                        after: self.money(after.costAmount),
+                        delta: deltaText(diff('costAmount'))
+                    },
+                    {
+                        label: '持仓市值',
+                        before: self.money(before.marketValue),
+                        after: self.money(after.marketValue),
+                        delta: deltaText(diff('marketValue'))
+                    },
+                    {
+                        label: '浮动盈亏',
+                        before: self.money(before.unrealizedPnl),
+                        after: self.money(after.unrealizedPnl),
+                        delta: deltaText(diff('unrealizedPnl'))
+                    },
+                    {
+                        label: '已实现盈亏',
+                        before: self.money(before.realizedPnl),
+                        after: self.money(after.realizedPnl),
+                        delta: deltaText(result.realizedDelta)
+                    }
+                ];
+            },
             /* 当前交易表单按「该股票所属市场」的费率试算，ETF 与股票各用各的参数 */
             tradeEstimate: function () {
                 var form = this.tradeForm || {};
@@ -1171,6 +1260,74 @@
                 });
             },
 
+            /* ---------- 模拟加仓 / 减仓 ---------- */
+            openSimulateDialog: function (side) {
+                var stock = this.activeStock;
+                if (!stock) {
+                    return;
+                }
+                var targetSide = side || 'buy';
+                var holdings = stock.quantity || 0;
+                this.simForm = {
+                    side: targetSide,
+                    /* 默认带出现价，没有现价时退回成本价，方便直接试算 */
+                    price: toNumber(stock.currentPrice) || toNumber(stock.avgCost) || null,
+                    quantity: targetSide === 'sell' ? (holdings > 0 ? holdings : 100) : 100,
+                    autoFee: this.feeSettingsFor(stock.market).autoFee !== false,
+                    commission: 0,
+                    stampTax: 0,
+                    otherFee: 0
+                };
+                this.simResult = null;
+                this.simulateDialogVisible = true;
+            },
+            simUseCurrentPrice: function () {
+                var stock = this.activeStock;
+                if (stock && stock.currentPrice) {
+                    this.simForm.price = toNumber(stock.currentPrice);
+                }
+            },
+            runSimulate: function () {
+                var self = this;
+                var stock = self.activeStock;
+                if (!stock) {
+                    return;
+                }
+                var price = toNumber(self.simForm.price);
+                if (!price || price <= 0) {
+                    self.$message.warning('请填写模拟价格');
+                    return;
+                }
+                var quantity = toNumber(self.simForm.quantity);
+                if (!quantity || quantity < 1) {
+                    self.$message.warning('模拟数量至少 1 股');
+                    return;
+                }
+                if (self.simForm.side === 'sell' && quantity > (stock.quantity || 0)) {
+                    self.$message.warning('减仓数量不能超过当前持仓 ' + (stock.quantity || 0) + ' 股');
+                    return;
+                }
+                var payload = {
+                    side: self.simForm.side,
+                    price: price,
+                    quantity: quantity,
+                    /* 自动模式发 null，交给后端按账户费率算，和真实下单同一套逻辑 */
+                    commission: self.simForm.autoFee ? null : (toNumber(self.simForm.commission) || 0),
+                    stampTax: self.simForm.autoFee ? null : (toNumber(self.simForm.stampTax) || 0),
+                    otherFee: self.simForm.autoFee ? null : (toNumber(self.simForm.otherFee) || 0)
+                };
+                self.simLoading = true;
+                request('/api/stocks/' + stock.id + '/simulate', { method: 'POST', body: payload })
+                    .then(function (result) {
+                        self.simResult = result;
+                    })
+                    .catch(function (error) {
+                        self.$message.error('试算失败：' + error.message);
+                    })
+                    .then(function () {
+                        self.simLoading = false;
+                    });
+            },
             /* ---------- 交易 ---------- */
             openTradeDialog: function (row, stockId, side) {
                 var self = this;

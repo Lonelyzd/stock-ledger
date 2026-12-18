@@ -73,7 +73,7 @@ class AccountIsolationTest {
 
     private static StockRequest stock(String code) {
         return new StockRequest(code, "测试股票" + code, "A股", "CNY",
-                new BigDecimal("1700.00"), "2026-12-17", null, List.of("白酒", "核心"));
+                new BigDecimal("1700.00"), "2026-12-17", null, List.of("白酒", "核心"), null, null);
     }
 
     private static TradeRequest buy(long stockId, String price, long quantity) {

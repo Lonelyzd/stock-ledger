@@ -407,6 +407,7 @@
                         <el-button size="small" icon="el-icon-coin" @click="openDividendDialog(null, activeStock)">登记分红</el-button>
                         <el-button size="small" icon="el-icon-edit" @click="openStockDialog(activeStock)">编辑股票</el-button>
                         <el-button size="small" icon="el-icon-refresh" :loading="priceRefreshing" @click="refreshPrices()">刷新现价</el-button>
+                        <el-button size="small" icon="el-icon-cpu" @click="openSimulateDialog('buy')">模拟加减仓</el-button>
                     </div>
                 </el-card>
 
@@ -819,6 +820,63 @@
         <p class="muted" style="margin: 10px 0 0;">{{ dividendPlanHint }}</p>
         <span slot="footer">
             <el-button size="small" @click="dividendPlanDialogVisible = false">关闭</el-button>
+        </span>
+    </el-dialog>
+
+    <!-- 模拟加仓 / 减仓：只做试算，不写库，费用口径与真实下单一致 -->
+    <el-dialog title="模拟加仓 / 减仓" :visible.sync="simulateDialogVisible" width="660px" :close-on-click-modal="false">
+        <div class="sim-target" v-if="activeStock">
+            <span class="sim-target-name">{{ activeStock.name }}</span>
+            <span class="muted">{{ activeStock.code }} · {{ activeStock.market }} · 当前持仓 {{ activeStock.quantity }} 股 · 成本价 {{ money(activeStock.avgCost, 4) }}</span>
+        </div>
+        <el-form label-width="92px" size="small" class="sim-form">
+            <el-form-item label="方向">
+                <el-radio-group v-model="simForm.side" size="small">
+                    <el-radio-button label="buy">加仓</el-radio-button>
+                    <el-radio-button label="sell">减仓</el-radio-button>
+                </el-radio-group>
+            </el-form-item>
+            <el-form-item label="模拟价格">
+                <el-input-number v-model="simForm.price" :controls="false" :precision="4" :min="0"
+                                 size="small" style="width: 150px;"></el-input-number>
+                <el-button type="text" size="mini" @click="simUseCurrentPrice"
+                           :disabled="!activeStock || !activeStock.currentPrice">用现价 {{ activeStock && activeStock.currentPrice ? activeStock.currentPrice : '—' }}</el-button>
+            </el-form-item>
+            <el-form-item label="模拟数量">
+                <el-input-number v-model="simForm.quantity" :controls="false" :precision="0" :min="1"
+                                 size="small" style="width: 150px;"></el-input-number>
+                <span class="muted sim-tip" v-if="simForm.side === 'sell' && activeStock">最多 {{ activeStock.quantity }} 股</span>
+            </el-form-item>
+            <el-form-item label="费用口径">
+                <el-checkbox v-model="simForm.autoFee">按账户费率自动试算（{{ simMarket }}）</el-checkbox>
+            </el-form-item>
+            <el-form-item label="手工费用" v-if="!simForm.autoFee">
+                <el-input-number v-model="simForm.commission" :controls="false" :precision="2" :min="0" size="small" style="width: 104px;"></el-input-number>
+                <el-input-number v-model="simForm.stampTax" :controls="false" :precision="2" :min="0" size="small" style="width: 104px;"></el-input-number>
+                <el-input-number v-model="simForm.otherFee" :controls="false" :precision="2" :min="0" size="small" style="width: 104px;"></el-input-number>
+                <span class="muted sim-tip">佣金 / 印花税 / 其他</span>
+            </el-form-item>
+        </el-form>
+        <div class="sim-actions">
+            <el-button type="primary" size="small" :loading="simLoading" @click="runSimulate">试算</el-button>
+            <span class="muted sim-tip">只做计算，不会写入任何记录</span>
+        </div>
+        <div v-if="simResult" class="sim-result">
+            <div class="sim-summary">
+                {{ simResult.side === 'buy' ? '加仓' : '减仓' }} {{ simResult.quantity }} 股 × {{ simResult.price }}，
+                成交金额 {{ money(simResult.amount) }}，费用合计 {{ money(simResult.feeTotal) }}
+                （佣金 {{ money(simResult.commission) }} / 印花税 {{ money(simResult.stampTax) }} / 其他 {{ money(simResult.otherFee) }}）
+            </div>
+            <el-table :data="simRows" size="small" border class="data-table">
+                <el-table-column prop="label" label="指标" width="150"></el-table-column>
+                <el-table-column prop="before" label="模拟前" align="right"></el-table-column>
+                <el-table-column prop="after" label="模拟后" align="right"></el-table-column>
+                <el-table-column prop="delta" label="变化" align="right"></el-table-column>
+            </el-table>
+            <p class="muted sim-hint">成本价已含买入费用，可视为保本价；减仓按移动加权平均成本结转已实现盈亏。</p>
+        </div>
+        <span slot="footer">
+            <el-button size="small" @click="simulateDialogVisible = false">关闭</el-button>
         </span>
     </el-dialog>
 

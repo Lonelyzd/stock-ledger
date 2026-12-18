@@ -3,6 +3,8 @@ package com.lonelyzd.stockledger.web;
 import com.lonelyzd.stockledger.dto.PriceRequest;
 import com.lonelyzd.stockledger.dto.Quote;
 import com.lonelyzd.stockledger.dto.RefreshResult;
+import com.lonelyzd.stockledger.dto.SimulateRequest;
+import com.lonelyzd.stockledger.dto.SimulateResponse;
 import com.lonelyzd.stockledger.dto.StockRequest;
 import com.lonelyzd.stockledger.dto.StockSuggestion;
 import com.lonelyzd.stockledger.service.PortfolioService;
@@ -96,6 +98,15 @@ public class StockController {
                                       @Valid @RequestBody StockRequest request) {
         service.updateStock(userId, id, request);
         return Map.of("ok", true);
+    }
+
+    /**
+     * 模拟一笔加仓 / 减仓，返回模拟前后的持仓与成本，不写库。
+     */
+    @PostMapping("/{id}/simulate")
+    public SimulateResponse simulate(@RequestAttribute("userId") long userId, @PathVariable long id,
+                                     @Valid @RequestBody SimulateRequest request) {
+        return service.simulateTrade(userId, id, request);
     }
 
     @PatchMapping("/{id}/price")

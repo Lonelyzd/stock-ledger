@@ -825,3 +825,56 @@ body {
         width: 100%;
     }
 }
+
+/* ---------- 模拟加仓 / 减仓弹窗 ---------- */
+.sim-target {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    padding: 8px 12px;
+    margin-bottom: 14px;
+    background: #f5f7fa;
+    border-radius: 6px;
+}
+
+.sim-target-name {
+    font-weight: 600;
+    font-size: 15px;
+    color: #303133;
+}
+
+.sim-tip {
+    margin-left: 8px;
+    font-size: 12px;
+}
+
+.sim-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 4px 0 14px 92px;
+}
+
+.sim-result {
+    border-top: 1px dashed #dcdfe6;
+    padding-top: 12px;
+}
+
+.sim-summary {
+    margin-bottom: 10px;
+    font-size: 13px;
+    color: #303133;
+    line-height: 1.6;
+}
+
+.sim-hint {
+    margin: 10px 0 0;
+    font-size: 12px;
+}
+
+@media (max-width: 720px) {
+    .sim-actions {
+        margin-left: 0;
+    }
+}
