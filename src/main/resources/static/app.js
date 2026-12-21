@@ -101,6 +101,36 @@
         return now.getFullYear() + '-' + (month < 10 ? '0' + month : month) + '-' + (day < 10 ? '0' + day : day);
     }
 
+    /* 解析明细深链参数：/?stockId=123，供「明细」在新页面打开时定位股票 */
+    function parseStockIdFromQuery() {
+        var search = window.location.search || '';
+        if (search.charAt(0) === '?') {
+            search = search.slice(1);
+        }
+        if (!search) {
+            return null;
+        }
+        var pairs = search.split('&');
+        for (var i = 0; i < pairs.length; i++) {
+            var idx = pairs[i].indexOf('=');
+            var key = idx >= 0 ? pairs[i].slice(0, idx) : pairs[i];
+            var decodedKey;
+            try {
+                decodedKey = decodeURIComponent(key);
+            } catch (e) {
+                decodedKey = key;
+            }
+            if (decodedKey !== 'stockId') {
+                continue;
+            }
+            var raw = idx >= 0 ? pairs[i].slice(idx + 1) : '';
+            if (/^\d+$/.test(raw)) {
+                return Number(raw);
+            }
+        }
+        return null;
+    }
+
     new Vue({
         el: '#app',
         data: function () {
@@ -134,6 +164,10 @@
                 calendarMode: 'month',
                 selectedMonth: null,
                 activeStockId: null,
+                /* 明细页深链待打开：从新页面进入时，等账户数据加载后再定位到该股票 */
+                deepLinkStockId: parseStockIdFromQuery(),
+                /* 视口高度，用于计算数据表格的最大高度 */
+                viewportHeight: window.innerHeight,
                 detailTab: 'trades',
                 ledgerTab: 'trades',
                 tagFilter: [],
@@ -290,6 +324,14 @@
             }
         },
         computed: {
+            /* 单股明细层隐藏顶部总览与分红看板，只保留该股明细，给表格留出视口空间 */
+            showOverview: function () {
+                return this.view !== 'stock';
+            },
+            /* 日历等非自适应视图的表格最大高度：按视口一半左右封顶，避免表格过长 */
+            tableViewMaxHeight: function () {
+                return Math.max(300, Math.round(this.viewportHeight * 0.5));
+            },
             hasStocks: function () {
                 return this.stocks.length > 0;
             },
@@ -775,9 +817,28 @@
             };
             this.checkAuth();
         },
+        mounted: function () {
+            var self = this;
+            this.onViewportResize = function () {
+                self.viewportHeight = window.innerHeight;
+            };
+            window.addEventListener('resize', this.onViewportResize);
+            this.onViewPopState = function () {
+                self.syncViewFromLocation();
+            };
+            window.addEventListener('popstate', this.onViewPopState);
+        },
+        beforeDestroy: function () {
+            if (this.onViewportResize) {
+                window.removeEventListener('resize', this.onViewportResize);
+            }
+            if (this.onViewPopState) {
+                window.removeEventListener('popstate', this.onViewPopState);
+            }
+        },
         methods: {
             /* ---------- 视图导航 ---------- */
-            /* 从持仓行下钻到单股明细 */
+            /* 从持仓行下钻到单股明细（当前页内切换） */
             openStockDetail: function (row) {
                 if (!row) {
                     return;
@@ -786,6 +847,48 @@
                 this.detailTab = 'trades';
                 this.view = 'stock';
                 this.scrollTop();
+                this.relayoutTables();
+            },
+            /* 持仓行「明细」：在当前标签页内进入明细子页（地址更新为 ?stockId=<id>，可刷新 / 前进后退） */
+            openStockDetailPage: function (row) {
+                if (!row) {
+                    return;
+                }
+                var url = window.location.pathname + '?stockId=' + encodeURIComponent(row.id);
+                if (window.history && window.history.pushState) {
+                    window.history.pushState({ stockId: row.id }, '', url);
+                } else {
+                    window.location.href = url;
+                    return;
+                }
+                this.deepLinkStockId = null;
+                this.activeStockId = row.id;
+                this.detailTab = 'trades';
+                this.view = 'stock';
+                this.scrollTop();
+                this.relayoutTables();
+            },
+            /* 浏览器前进 / 后退时，按地址栏 stockId 在明细子页与持仓列表间切换 */
+            syncViewFromLocation: function () {
+                var id = parseStockIdFromQuery();
+                if (id === null) {
+                    if (this.view === 'stock') {
+                        this.view = 'holdings';
+                        this.activeStockId = null;
+                        this.scrollTop();
+                        this.relayoutTables();
+                    }
+                    return;
+                }
+                var stock = this.stockById(id);
+                if (!stock) {
+                    return;
+                }
+                this.activeStockId = stock.id;
+                this.detailTab = 'trades';
+                this.view = 'stock';
+                this.scrollTop();
+                this.relayoutTables();
             },
             openStockDetailById: function (stockId) {
                 var stock = this.stockById(stockId);
@@ -798,12 +901,21 @@
             backToHoldings: function () {
                 this.view = 'holdings';
                 this.activeStockId = null;
+                this.clearStockDeepLink();
                 this.scrollTop();
+                this.relayoutTables();
+            },
+            /* 离开深链明细后去掉地址栏 ?stockId=，避免刷新又跳回明细 */
+            clearStockDeepLink: function () {
+                if (window.history && window.history.replaceState && parseStockIdFromQuery() !== null) {
+                    window.history.replaceState(null, '', window.location.pathname);
+                }
             },
             openLedger: function (tab) {
                 this.ledgerTab = tab === 'dividends' ? 'dividends' : 'trades';
                 this.view = 'ledger';
                 this.scrollTop();
+                this.relayoutTables();
             },
             /* 打开分红日历：首次进入按当前年加载，之后复用已加载的年份 */
             openCalendar: function () {
@@ -886,6 +998,36 @@
                 if (window.scrollTo) {
                     window.scrollTo(0, 0);
                 }
+            },
+            /* 视图 / Tab 切换后让自适应高度的表格重新计算布局（高度 100% 时依赖容器实际尺寸） */
+            relayoutTables: function () {
+                var self = this;
+                this.$nextTick(function () {
+                    ['holdingsTable', 'activeTradesTable', 'activeDividendsTable',
+                        'ledgerTradesTable', 'ledgerDividendsTable'].forEach(function (ref) {
+                        var table = self.$refs[ref];
+                        if (table && typeof table.doLayout === 'function') {
+                            table.doLayout();
+                        }
+                    });
+                });
+            },
+            /* 账户数据就绪后打开深链指定的股票明细；股票不存在则提示并退回持仓列表 */
+            applyDeepLinkStock: function () {
+                if (this.deepLinkStockId === null || this.deepLinkStockId === undefined) {
+                    return;
+                }
+                var id = this.deepLinkStockId;
+                this.deepLinkStockId = null;
+                var stock = this.stockById(id);
+                if (!stock) {
+                    this.clearStockDeepLink();
+                    this.$message.warning('该股票已删除，无法查看明细');
+                    return;
+                }
+                this.activeStockId = stock.id;
+                this.detailTab = 'trades';
+                this.view = 'stock';
             },
             /* 数据刷新后，若当前下钻的股票已不存在则退回持仓列表 */
             syncView: function () {
@@ -974,6 +1116,7 @@
                     self.summary = data.summary || [];
                     self.trades = data.trades || [];
                     self.dividends = data.dividends || [];
+                    self.applyDeepLinkStock();
                     self.syncView();
                     /* 分红日历与分红数据同源：改了分红/持仓后日历要跟着刷新，保留已选月份 */
                     if (self.view === 'calendar' && self.calendar) {
@@ -983,6 +1126,7 @@
                     self.$message.error('加载失败：' + error.message);
                 }).then(function () {
                     self.loading = false;
+                    self.relayoutTables();
                 });
             },
 

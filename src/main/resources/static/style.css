@@ -1190,3 +1190,98 @@ body {
     margin-bottom: 0;
     color: #9a7b7b;
 }
+
+/* ---------- 视口内弹性布局：数据表格在卡片内部滚动，不再把整页撑高 ---------- */
+.app-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+}
+
+.app-shell > .topbar {
+    flex: 0 0 auto;
+}
+
+.app-shell > .page {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    overflow-y: auto;
+}
+
+.app-shell > .page.page-fit {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+}
+
+.page-fit > .summary-row,
+.page-fit > .dividend-board,
+.page-fit > .page-footer {
+    flex: 0 0 auto;
+}
+
+.page-fit > .content-card {
+    flex: 1 1 0;
+    min-height: 360px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.page-fit .content-card > .el-card__body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.page-fit .content-card > .el-card__body > .view-root,
+.page-fit .content-card > .el-card__body > .detail-view {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.page-fit .view-root > .view-head,
+.page-fit .view-root > .toolbar,
+.page-fit .detail-view > .crumb,
+.page-fit .detail-view > .toolbar,
+.page-fit .detail-view > .detail-card,
+.page-fit .detail-view .el-tab-pane > .toolbar {
+    flex: 0 0 auto;
+}
+
+.page-fit .detail-view > .el-tabs {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.page-fit .detail-view > .el-tabs > .el-tabs__header {
+    flex: 0 0 auto;
+}
+
+.page-fit .detail-view > .el-tabs > .el-tabs__content {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.page-fit .detail-view > .el-tabs .el-tab-pane {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.page-fit .table-fill {
+    flex: 1 1 0;
+    min-height: 0;
+}

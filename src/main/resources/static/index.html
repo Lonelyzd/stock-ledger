@@ -54,6 +54,7 @@
     </div>
 
     <template v-else-if="currentUser">
+    <div class="app-shell">
     <header class="topbar">
         <div class="brand">
             <div class="logo">SL</div>
@@ -85,8 +86,8 @@
         </div>
     </header>
 
-    <main class="page">
-        <section class="summary-row">
+    <main class="page" :class="{ 'page-fit': view !== 'calendar' }">
+        <section class="summary-row" v-if="showOverview">
             <el-card v-for="item in summary" :key="item.currency" shadow="never" class="summary-card">
                 <div class="summary-head">
                     <span class="summary-currency">{{ item.currency }}</span>
@@ -133,7 +134,7 @@
         </section>
 
         <!-- 分红看板：年度分红测算 / 分红覆盖 / 持仓分组 -->
-        <section class="dividend-board" v-if="!loading && forecast && forecast.totalCount">
+        <section class="dividend-board" v-if="showOverview && !loading && forecast && forecast.totalCount">
             <el-card shadow="never" class="board-card board-forecast">
                 <div class="board-head">
                     <span class="board-title">年度分红测算</span>
@@ -198,10 +199,10 @@
 
         <el-card shadow="never" class="content-card">
             <!-- 第一层：持仓列表 -->
-            <div v-if="view === 'holdings'">
+            <div v-if="view === 'holdings'" class="view-root">
                 <div class="view-head">
                     <h2 class="view-title">持仓</h2>
-                    <span class="muted view-sub">点击股票名称或「明细」可下钻查看该股交易与分红</span>
+                    <span class="muted view-sub">点击股票名称可在当前页下钻，点「明细」进入该股明细子页</span>
                 </div>
                 <div class="toolbar">
                     <el-button type="primary" size="small" icon="el-icon-plus" @click="openStockDialog()">添加股票</el-button>
@@ -230,9 +231,10 @@
                         <el-button type="text" size="mini" @click="tagFilter = []">清空筛选</el-button>
                     </span>
                 </div>
-                <el-table :data="visibleStocks" v-loading="loading" size="small" border stripe
+                <el-table ref="holdingsTable" :data="visibleStocks" v-loading="loading" size="small" border stripe
+                          height="100%"
                           :empty-text="tagFilter.length ? '当前标签下没有股票' : '暂无股票，点击「添加股票」开始'"
-                          class="data-table">
+                          class="data-table table-fill">
                     <el-table-column label="股票" min-width="200" fixed="left">
                         <template slot-scope="scope">
                             <div class="stock-cell">
@@ -340,7 +342,7 @@
                     </el-table-column>
                     <el-table-column label="操作" width="240" fixed="right" align="center">
                         <template slot-scope="scope">
-                            <el-button type="text" size="mini" @click="openStockDetail(scope.row)">明细</el-button>
+                            <el-button type="text" size="mini" @click="openStockDetailPage(scope.row)">明细</el-button>
                             <el-button type="text" size="mini" @click="openTradeDialog(null, scope.row.id, 'buy')">买入</el-button>
                             <el-button type="text" size="mini" @click="openTradeDialog(null, scope.row.id, 'sell')">卖出</el-button>
                             <el-dropdown trigger="click" @command="onStockCommand($event, scope.row)">
@@ -450,15 +452,16 @@
                     </div>
                 </el-card>
 
-                <el-tabs v-model="detailTab" class="detail-tabs">
+                <el-tabs v-model="detailTab" class="detail-tabs" @tab-click="relayoutTables">
                     <el-tab-pane name="trades">
                         <span slot="label">交易记录<span class="tab-count">{{ activeStockTrades.length }}</span></span>
                         <div class="toolbar">
                             <el-button type="primary" size="small" icon="el-icon-plus" @click="openTradeDialog(null, activeStockId, 'buy')">记一笔交易</el-button>
                             <span class="muted toolbar-tip">{{ costBasisHint }}</span>
                         </div>
-                        <el-table :data="activeStockTrades" size="small" border stripe
-                                  empty-text="该股票暂无交易记录" class="data-table">
+                        <el-table ref="activeTradesTable" :data="activeStockTrades" size="small" border stripe
+                                  height="100%"
+                                  empty-text="该股票暂无交易记录" class="data-table table-fill">
                             <el-table-column label="方向" width="80" align="center">
                                 <template slot-scope="scope">
                                     <el-tag size="mini" :type="scope.row.side === 'buy' ? 'danger' : 'success'" disable-transitions>
@@ -495,8 +498,9 @@
                             <el-button type="primary" size="small" icon="el-icon-plus" @click="openDividendDialog(null, activeStock)">登记分红</el-button>
                             <span class="muted toolbar-tip">按「每股分红 × 股数 − 扣税」计入累计盈亏。</span>
                         </div>
-                        <el-table :data="activeStockDividends" size="small" border stripe
-                                  empty-text="该股票暂无分红记录" class="data-table">
+                        <el-table ref="activeDividendsTable" :data="activeStockDividends" size="small" border stripe
+                                  height="100%"
+                                  empty-text="该股票暂无分红记录" class="data-table table-fill">
                             <el-table-column label="除权除息日" width="120" prop="exDate"></el-table-column>
                             <el-table-column label="到账日期" width="110" prop="payDate"></el-table-column>
                             <el-table-column label="每股分红" width="100" align="right">
@@ -536,15 +540,16 @@
                     <span class="crumb-current">全部流水</span>
                     <span class="muted crumb-tip">点股票名称可下钻到该股明细</span>
                 </div>
-                <el-tabs v-model="ledgerTab">
+                <el-tabs v-model="ledgerTab" @tab-click="relayoutTables">
                     <el-tab-pane name="trades">
                         <span slot="label">交易记录<span class="tab-count">{{ trades.length }}</span></span>
                         <div class="toolbar">
                             <el-button type="primary" size="small" icon="el-icon-plus" @click="openTradeDialog()">记一笔交易</el-button>
                             <span class="muted toolbar-tip">{{ costBasisHint }}</span>
                         </div>
-                        <el-table :data="trades" v-loading="loading" size="small" border stripe
-                                  empty-text="暂无交易记录" class="data-table">
+                        <el-table ref="ledgerTradesTable" :data="trades" v-loading="loading" size="small" border stripe
+                                  height="100%"
+                                  empty-text="暂无交易记录" class="data-table table-fill">
                             <el-table-column label="股票" min-width="190">
                                 <template slot-scope="scope">
                                     <span class="stock-name stock-link" @click="openStockDetailById(scope.row.stockId)">{{ stockLabel(scope.row.stockId) }}</span>
@@ -586,8 +591,9 @@
                             <el-button type="primary" size="small" icon="el-icon-plus" @click="openDividendDialog()">登记分红</el-button>
                             <span class="muted toolbar-tip">按「每股分红 × 股数 − 扣税」计入累计盈亏。</span>
                         </div>
-                        <el-table :data="dividends" v-loading="loading" size="small" border stripe
-                                  empty-text="暂无分红记录" class="data-table">
+                        <el-table ref="ledgerDividendsTable" :data="dividends" v-loading="loading" size="small" border stripe
+                                  height="100%"
+                                  empty-text="暂无分红记录" class="data-table table-fill">
                             <el-table-column label="股票" min-width="190">
                                 <template slot-scope="scope">
                                     <span class="stock-name stock-link" @click="openStockDetailById(scope.row.stockId)">{{ stockLabel(scope.row.stockId) }}</span>
@@ -714,6 +720,7 @@
                             </span>
                         </div>
                         <el-table :data="visibleCalendarItems" size="small" border stripe class="data-table"
+                                  :max-height="tableViewMaxHeight"
                                   :empty-text="selectedMonth ? '该月没有分红' : '该年还没有分红记录，登记分红后会自动出现在对应月份'">
                             <el-table-column label="到账日" width="110">
                                 <template slot-scope="scope">{{ scope.row.payDate || '—' }}</template>
@@ -769,6 +776,7 @@
                         <span class="muted">按税后净额倒序，只统计该年到账的分红；不同币种不折算，仅按原币种净额排序</span>
                     </div>
                     <el-table :data="calendar ? calendar.byStock : []" size="small" border stripe class="data-table"
+                              :max-height="tableViewMaxHeight"
                               empty-text="该年还没有分红记录">
                         <el-table-column label="股票" min-width="200">
                             <template slot-scope="scope">
@@ -808,6 +816,7 @@
             <span class="muted">数据保存在容器内 /data/portfolio.db，请定期导出 JSON 备份。</span>
         </footer>
     </main>
+    </div>
     </template>
 
     <!-- 股票对话框 -->
