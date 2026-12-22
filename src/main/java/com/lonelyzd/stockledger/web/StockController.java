@@ -8,6 +8,7 @@ import com.lonelyzd.stockledger.dto.SimulateRequest;
 import com.lonelyzd.stockledger.dto.SimulateResponse;
 import com.lonelyzd.stockledger.dto.StockRequest;
 import com.lonelyzd.stockledger.dto.StockSuggestion;
+import com.lonelyzd.stockledger.dto.StockTargetsRequest;
 import com.lonelyzd.stockledger.service.PortfolioService;
 import com.lonelyzd.stockledger.service.QuoteService;
 import com.lonelyzd.stockledger.service.StockLookupService;
@@ -131,6 +132,14 @@ public class StockController {
                                            @RequestBody(required = false) Map<String, String> body) {
         String group = body == null ? null : body.get("group");
         service.updateStockGroup(userId, id, group);
+        return Map.of("ok", true);
+    }
+
+    /** 持仓列表里快速设置止盈 / 止损价，body 为 {"stopProfitPrice": 10.5, "stopLossPrice": 8}，传空或 0 表示清除 */
+    @PatchMapping("/{id}/targets")
+    public Map<String, Object> updateTargets(@RequestAttribute("userId") long userId, @PathVariable long id,
+                                             @Valid @RequestBody StockTargetsRequest request) {
+        service.updateStockTargets(userId, id, request.stopProfitPrice(), request.stopLossPrice());
         return Map.of("ok", true);
     }
 

@@ -7,10 +7,13 @@ import com.lonelyzd.stockledger.dto.DividendCoverageResponse;
 import com.lonelyzd.stockledger.dto.DividendDashboardResponse;
 import com.lonelyzd.stockledger.dto.DividendForecastResponse;
 import com.lonelyzd.stockledger.dto.DividendGoalRequest;
+import com.lonelyzd.stockledger.dto.DividendTargetResponse;
 import com.lonelyzd.stockledger.dto.HoldingsGroupResponse;
+import com.lonelyzd.stockledger.dto.HoldingsMarketResponse;
 import com.lonelyzd.stockledger.dto.PortfolioResponse;
 import com.lonelyzd.stockledger.dto.StockMetrics;
 import com.lonelyzd.stockledger.repo.PortfolioRepository;
+import com.lonelyzd.stockledger.repo.UserPrefsRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,14 +40,18 @@ public class DividendAnalyticsService {
     private static final BigDecimal ZERO = BigDecimal.ZERO;
     private static final String CNY = "CNY";
     private static final String UNGROUPED = "未分组";
+    private static final String UNCLASSIFIED = "未分类";
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final PortfolioRepository repo;
     private final PortfolioService portfolioService;
+    private final UserPrefsRepository userPrefs;
 
-    public DividendAnalyticsService(PortfolioRepository repo, PortfolioService portfolioService) {
+    public DividendAnalyticsService(PortfolioRepository repo, PortfolioService portfolioService,
+                                    UserPrefsRepository userPrefs) {
         this.repo = repo;
         this.portfolioService = portfolioService;
+        this.userPrefs = userPrefs;
     }
 
     // ==================== 年度分红测算 ====================
@@ -54,7 +61,11 @@ public class DividendAnalyticsService {
     }
 
     private DividendForecastResponse computeForecast(PortfolioResponse portfolio) {
-        Map<Long, BigDecimal> actualNet = recentNetDividends(portfolio.dividends());
+        return computeForecast(portfolio, LocalDate.now());
+    }
+
+    private DividendForecastResponse computeForecast(PortfolioResponse portfolio, LocalDate today) {
+        Map<Long, BigDecimal> actualNet = recentNetDividends(portfolio.dividends(), today);
 
         Map<String, BigDecimal> byCurrency = new TreeMap<>();
         List<DividendForecastResponse.StockForecast> rows = new ArrayList<>();
@@ -125,9 +136,9 @@ public class DividendAnalyticsService {
     }
 
     /** 近 365 天实收分红净额，按股票汇总（无派息日时用除权日） */
-    private Map<Long, BigDecimal> recentNetDividends(List<Dividend> dividends) {
+    private Map<Long, BigDecimal> recentNetDividends(List<Dividend> dividends, LocalDate today) {
         Map<Long, BigDecimal> result = new HashMap<>();
-        LocalDate cutoff = LocalDate.now().minusDays(365);
+        LocalDate cutoff = today.minusDays(365);
         for (Dividend d : dividends) {
             String dateText = (d.payDate() != null && !d.payDate().isBlank()) ? d.payDate() : d.exDate();
             LocalDate date = parseDate(dateText);
@@ -204,10 +215,154 @@ public class DividendAnalyticsService {
     public DividendDashboardResponse dashboard(long userId) {
         PortfolioResponse portfolio = portfolioService.buildPortfolio(userId);
         DividendForecastResponse forecast = computeForecast(portfolio);
+        List<DividendDashboardResponse.MonthlyDividend> monthly = monthlyDividends(portfolio);
+        BigDecimal received = monthly.stream()
+                .map(DividendDashboardResponse.MonthlyDividend::receivedNet)
+                .reduce(ZERO, BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP);
+        DividendTargetResponse target = target(userId, forecast, received);
         return new DividendDashboardResponse(
                 forecast,
                 coverage(forecast.cnyAnnualDividend(), repo.findGoals(userId)),
-                groupsFrom(portfolio, forecast));
+                groupsFrom(portfolio, forecast),
+                marketsFrom(portfolio, forecast),
+                target,
+                monthly);
+    }
+
+    /** 当前自然年 12 个月的人民币收息汇总（已到账 / 待发放分开），供持有页柱状图与「本年到账」使用 */
+    private List<DividendDashboardResponse.MonthlyDividend> monthlyDividends(PortfolioResponse portfolio) {
+        LocalDate today = LocalDate.now();
+        int year = today.getYear();
+        Map<Long, String> currencyByStock = new HashMap<>();
+        for (StockMetrics s : portfolio.stocks()) {
+            currencyByStock.put(s.id(), s.currency());
+        }
+        BigDecimal[] received = new BigDecimal[13];
+        BigDecimal[] pending = new BigDecimal[13];
+        int[] count = new int[13];
+        int[] pendingCount = new int[13];
+        for (int i = 1; i <= 12; i++) {
+            received[i] = ZERO;
+            pending[i] = ZERO;
+        }
+        for (Dividend d : portfolio.dividends()) {
+            if (!CNY.equalsIgnoreCase(currencyByStock.getOrDefault(d.stockId(), CNY))) {
+                continue;
+            }
+            String dateText = (d.payDate() != null && !d.payDate().isBlank()) ? d.payDate() : d.exDate();
+            LocalDate date = parseDate(dateText);
+            if (date == null || date.getYear() != year) {
+                continue;
+            }
+            int m = date.getMonthValue();
+            BigDecimal gross = nullToZero(d.perShare()).multiply(BigDecimal.valueOf(d.quantity()));
+            BigDecimal net = gross.subtract(nullToZero(d.tax()));
+            count[m]++;
+            if (date.isAfter(today)) {
+                pending[m] = pending[m].add(net);
+                pendingCount[m]++;
+            } else {
+                received[m] = received[m].add(net);
+            }
+        }
+        List<DividendDashboardResponse.MonthlyDividend> months = new ArrayList<>();
+        for (int m = 1; m <= 12; m++) {
+            months.add(new DividendDashboardResponse.MonthlyDividend(
+                    m, m + "月",
+                    received[m].setScale(2, RoundingMode.HALF_UP),
+                    pending[m].setScale(2, RoundingMode.HALF_UP),
+                    count[m], pendingCount[m]));
+        }
+        return months;
+    }
+
+    /** 年度收息目标进度：预计全年 vs 目标，缺口、达成率、按组合股息率推算还需本金 */
+    private DividendTargetResponse target(long userId, DividendForecastResponse forecast, BigDecimal receivedThisYear) {
+        BigDecimal estimated = forecast.cnyAnnualDividend();
+        BigDecimal target = userPrefs.annualDividendTarget(userId);
+        if (target != null && target.signum() <= 0) {
+            target = null;
+        }
+        BigDecimal remaining = estimated.subtract(receivedThisYear);
+        if (remaining.signum() < 0) {
+            remaining = ZERO;
+        }
+        if (target == null) {
+            return new DividendTargetResponse(null, estimated, receivedThisYear,
+                    remaining.setScale(2, RoundingMode.HALF_UP), null, null, null, false, null,
+                    forecast.portfolioYield());
+        }
+        BigDecimal gapRaw = target.subtract(estimated);
+        boolean achieved = gapRaw.signum() <= 0;
+        BigDecimal gap = achieved ? ZERO : gapRaw.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal progress = estimated.divide(target, 4, RoundingMode.HALF_UP);
+        BigDecimal yield = forecast.portfolioYield();
+        BigDecimal requiredPrincipal = null;
+        if (!achieved && yield != null && yield.signum() > 0) {
+            requiredPrincipal = gap.divide(yield, 2, RoundingMode.HALF_UP);
+        }
+        return new DividendTargetResponse(
+                target.setScale(2, RoundingMode.HALF_UP),
+                estimated,
+                receivedThisYear,
+                remaining.setScale(2, RoundingMode.HALF_UP),
+                target.divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP),
+                gap,
+                progress,
+                achieved,
+                requiredPrincipal,
+                yield);
+    }
+
+    private HoldingsMarketResponse marketsFrom(PortfolioResponse portfolio, DividendForecastResponse forecast) {
+        Map<Long, BigDecimal> annualByStock = new HashMap<>();
+        for (DividendForecastResponse.StockForecast f : forecast.stocks()) {
+            annualByStock.put(f.id(), f.annualDividend());
+        }
+        Map<String, MarketAcc> acc = new LinkedHashMap<>();
+        List<String> known = new ArrayList<>();
+        for (StockMetrics s : portfolio.stocks()) {
+            String market = (s.market() == null || s.market().isBlank()) ? UNCLASSIFIED : s.market().trim();
+            if (!UNCLASSIFIED.equals(market) && !known.contains(market)) {
+                known.add(market);
+            }
+            MarketAcc a = acc.computeIfAbsent(market, MarketAcc::new);
+            a.count++;
+            add(a.marketValue, s.currency(), nullToZero(s.marketValue()));
+            add(a.costAmount, s.currency(), nullToZero(s.costAmount()));
+            add(a.totalPnl, s.currency(), nullToZero(s.totalPnl()));
+            add(a.annualDividend, s.currency(), annualByStock.getOrDefault(s.id(), ZERO));
+        }
+        List<HoldingsMarketResponse.MarketSummary> markets = new ArrayList<>();
+        acc.forEach((name, a) -> {
+            if (!UNCLASSIFIED.equals(name)) {
+                markets.add(a.toSummary());
+            }
+        });
+        MarketAcc tail = acc.get(UNCLASSIFIED);
+        if (tail != null) {
+            markets.add(tail.toSummary());
+        }
+        return new HoldingsMarketResponse(markets, known, UNCLASSIFIED);
+    }
+
+    private static final class MarketAcc {
+        private final String market;
+        private int count;
+        private final Map<String, BigDecimal> marketValue = new TreeMap<>();
+        private final Map<String, BigDecimal> costAmount = new TreeMap<>();
+        private final Map<String, BigDecimal> totalPnl = new TreeMap<>();
+        private final Map<String, BigDecimal> annualDividend = new TreeMap<>();
+
+        private MarketAcc(String market) {
+            this.market = market;
+        }
+
+        private HoldingsMarketResponse.MarketSummary toSummary() {
+            return new HoldingsMarketResponse.MarketSummary(market, count, marketValue, costAmount,
+                    totalPnl, annualDividend);
+        }
     }
 
     private HoldingsGroupResponse groupsFrom(PortfolioResponse portfolio, DividendForecastResponse forecast) {

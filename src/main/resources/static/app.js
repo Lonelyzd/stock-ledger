@@ -138,36 +138,85 @@
                 authChecked: false,
                 authMode: 'login',
                 authSubmitting: false,
+                authAgree: false,
+                agreementVisible: false,
                 currentUser: null,
-                authForm: { username: '', password: '' },
-                authRules: {
-                    username: [
-                        { required: true, message: '请输入用户名', trigger: 'blur' },
-                        { pattern: /^[A-Za-z0-9_]{3,32}$/, message: '3-32 位字母、数字或下划线', trigger: 'blur' }
-                    ],
-                    password: [
-                        { required: true, message: '请输入密码', trigger: 'blur' },
-                        { min: 6, max: 128, message: '密码长度 6-128 位', trigger: 'blur' }
-                    ]
-                },
+                authForm: { username: '', password: '', confirmPassword: '' },
                 loading: false,
                 saving: false,
                 stocks: [],
                 summary: [],
                 trades: [],
                 dividends: [],
-                /* 视图层级：holdings=持仓列表，stock=单股明细（下钻），ledger=全部流水，calendar=分红日历 */
+                /* 视图层级：wishlist=心选，holdings=持仓列表，stock=单股明细（下钻），ledger=全部流水，
+                   asset=罐罐总览，mine=我的 */
                 view: 'holdings',
-                /* ---------- 分红日历 ---------- */
-                calendar: null,
-                calendarLoading: false,
-                calendarMode: 'month',
-                selectedMonth: null,
+                tabs: [
+                    { key: 'wishlist', label: '心选', icon: 'el-icon-star-off' },
+                    { key: 'holdings', label: '持有', icon: 'el-icon-s-finance' },
+                    { key: 'asset', label: '罐罐', icon: 'el-icon-wallet' },
+                    { key: 'mine', label: '我的', icon: 'el-icon-user' }
+                ],
+                /* ---------- 心选（自选列表） ---------- */
+                wishlist: [],
+                wishlistLoading: false,
+                wishlistRefreshing: false,
+                wishlistDialogVisible: false,
+                wishlistEditingId: null,
+                wishlistLookupSeq: 0,
+                wishlistQuoteLoading: false,
+                wishlistQuoteTip: '保存时不填现价，会自动获取最新行情',
+                wishlistGroupFilter: '',
+                wishlistKnownGroups: [],
+                wishlistUngroupedLabel: '未分组',
+                wishlistGlobalGrid: [],
+                wishlistGlobalGridCustom: false,
+                wishlistForm: {
+                    code: '',
+                    name: '',
+                    market: 'A股',
+                    currency: 'CNY',
+                    currentPrice: null,
+                    priceDate: '',
+                    note: '',
+                    group: '',
+                    dps: null,
+                    targetMode: 'price',
+                    targetBuyPrice: null,
+                    targetSellPrice: null,
+                    targetBuyYield: null,
+                    targetSellYield: null
+                },
+                wishlistRules: {
+                    code: [{ required: true, message: '请填写股票代码', trigger: 'blur' }],
+                    name: [{ required: true, message: '请填写股票名称', trigger: 'blur' }]
+                },
+                /* 心选目标变更记录弹窗 */
+                wishlistHistoryVisible: false,
+                wishlistHistoryLoading: false,
+                wishlistHistory: null,
+                /* 股息率网格配置弹窗：scope = global（全局模板）| item（单股专属） */
+                gridDialogVisible: false,
+                gridDialogSaving: false,
+                gridDialogScope: 'global',
+                gridDialogRow: null,
+                gridDialogTiers: [],
+                /* 建仓规划弹窗：总投入 + 分批买入与执行状态 */
+                buildPlanDialogVisible: false,
+                buildPlanSaving: false,
+                buildPlanRow: null,
+                buildPlanForm: {
+                    totalAmount: '',
+                    note: '',
+                    batches: []
+                },
+                /* 单股明细下钻 */
                 activeStockId: null,
                 /* 明细页深链待打开：从新页面进入时，等账户数据加载后再定位到该股票 */
                 deepLinkStockId: parseStockIdFromQuery(),
                 /* 视口高度，用于计算数据表格的最大高度 */
                 viewportHeight: window.innerHeight,
+                viewportWidth: window.innerWidth,
                 detailTab: 'trades',
                 ledgerTab: 'trades',
                 tagFilter: [],
@@ -187,7 +236,9 @@
                     currentPrice: null,
                     priceDate: null,
                     note: '',
-                    tags: []
+                    tags: [],
+                    stopProfitPrice: null,
+                    stopLossPrice: null
                 },
                 stockRules: {
                     code: [{ required: true, message: '请填写股票代码', trigger: 'blur' }],
@@ -270,10 +321,31 @@
                 dividendPlanItems: [],
                 dividendPlanHint: '',
 
-                /* ---------- 分红看板：年度测算 / 覆盖目标 / 持仓分组 ---------- */
-                dashboard: { forecast: null, coverage: null, groups: null },
+                /* ---------- 分红看板：年度测算 / 覆盖目标 / 持仓分组 / 市场分布 / 年度收息目标 / 12 月收息 ---------- */
+                dashboard: {
+                    forecast: null,
+                    coverage: null,
+                    groups: null,
+                    markets: null,
+                    target: null,
+                    monthlyDividends: []
+                },
                 /* 持仓列表的分组筛选，空串表示不筛 */
                 groupFilter: '',
+                /* 持仓列表的市场筛选，空串表示不筛；值为「未分类」时匹配 market 为空的股票 */
+                marketFilter: '',
+                /* 持仓表止盈止损快捷设置弹窗 */
+                targetsDialogVisible: false,
+                targetsEditingId: null,
+                targetsSaving: false,
+                targetsForm: { stopProfitPrice: null, stopLossPrice: null },
+                /* 年度收息目标设置弹窗 */
+                annualTargetDialogVisible: false,
+                annualTargetSaving: false,
+                annualTargetInput: null,
+                /* 持有页顶部概览（年度目标 / 12 月收息 / 市场分布）展开状态：
+                   桌面默认展开；窄屏默认收起，避免概览把持仓表格推到首屏之外 */
+                holdingsBoardOpen: window.innerWidth > 768,
                 /* 年度分红测算明细弹窗 */
                 forecastDialogVisible: false,
                 /* 分红覆盖目标维护弹窗 */
@@ -324,42 +396,83 @@
             }
         },
         computed: {
+            /* 登录 / 注册表单校验：注册时多一个确认密码，必须与密码一致 */
+            authRules: function () {
+                var rules = {
+                    username: [
+                        { required: true, message: '请输入用户名', trigger: 'blur' },
+                        { pattern: /^[A-Za-z0-9_]{3,32}$/, message: '3-32 位字母、数字或下划线', trigger: 'blur' }
+                    ],
+                    password: [
+                        { required: true, message: '请输入密码', trigger: 'blur' },
+                        { min: 6, max: 128, message: '密码长度 6-128 位', trigger: 'blur' }
+                    ]
+                };
+                if (this.authMode === 'register') {
+                    var self = this;
+                    rules.confirmPassword = [
+                        { required: true, message: '请再次输入密码', trigger: 'blur' },
+                        {
+                            validator: function (rule, value, callback) {
+                                if (value !== self.authForm.password) {
+                                    callback(new Error('两次输入的密码不一致'));
+                                } else {
+                                    callback();
+                                }
+                            },
+                            trigger: 'blur'
+                        }
+                    ];
+                }
+                return rules;
+            },
+            /* 自适应高度的视图：表格撑满卡片，页面本身不滚动。
+               窄屏下持有页上方有概览看板 + 多行筛选，固定视口会把表格压到看不见，
+               因此窄屏下持有页改为自然滚动，表格按内容自适应高度。 */
+            fitView: function () {
+                if (this.viewportWidth <= 768) {
+                    if (this.view === 'holdings') {
+                        return false;
+                    }
+                }
+                return ['holdings', 'stock', 'ledger', 'wishlist'].indexOf(this.view) >= 0;
+            },
+            /* 是否需要渲染通用内容卡片（asset 只有总览看板，mine 自带卡片，都不需要空壳） */
+            panelWithContentCard: function () {
+                return this.view !== 'asset' && this.view !== 'mine';
+            },
+            /* 当前高亮的底部 Tab */
+            activeTab: function () {
+                if (this.view === 'holdings' || this.view === 'stock' || this.view === 'ledger') {
+                    return 'holdings';
+                }
+                return this.view;
+            },
+            tabIndex: function () {
+                var current = this.activeTab;
+                for (var i = 0; i < this.tabs.length; i++) {
+                    if (this.tabs[i].key === current) {
+                        return i;
+                    }
+                }
+                return 1;
+            },
+            /* 毛玻璃指示条的位置：按 Tab 数量等分 */
+            tabPillLeft: function () {
+                return 'calc(' + (this.tabIndex * (100 / this.tabs.length)) + '% + 4px)';
+            },
+            tabPillWidth: function () {
+                return 'calc(' + (100 / this.tabs.length) + '% - 8px)';
+            },
             /* 单股明细层隐藏顶部总览与分红看板，只保留该股明细，给表格留出视口空间 */
             showOverview: function () {
                 return this.view !== 'stock';
-            },
-            /* 日历等非自适应视图的表格最大高度：按视口一半左右封顶，避免表格过长 */
-            tableViewMaxHeight: function () {
-                return Math.max(300, Math.round(this.viewportHeight * 0.5));
             },
             hasStocks: function () {
                 return this.stocks.length > 0;
             },
             currentYear: function () {
                 return new Date().getFullYear();
-            },
-            /* 日历里所有月份的明细拍平，供「看全年」与筛选复用 */
-            calendarItems: function () {
-                var months = (this.calendar && this.calendar.months) ? this.calendar.months : [];
-                var items = [];
-                months.forEach(function (m) {
-                    (m.items || []).forEach(function (item) {
-                        items.push(item);
-                    });
-                });
-                return items;
-            },
-            visibleCalendarItems: function () {
-                if (this.selectedMonth === null) {
-                    return this.calendarItems;
-                }
-                var months = (this.calendar && this.calendar.months) ? this.calendar.months : [];
-                for (var i = 0; i < months.length; i++) {
-                    if (months[i].month === this.selectedMonth) {
-                        return months[i].items || [];
-                    }
-                }
-                return [];
             },
             forecast: function () {
                 return this.dashboard ? this.dashboard.forecast : null;
@@ -387,6 +500,157 @@
             knownGroups: function () {
                 return (this.dashboard && this.dashboard.groups && this.dashboard.groups.knownGroups)
                     ? this.dashboard.groups.knownGroups : [];
+            },
+            /* 市场分布：按市场归并市值/成本/盈亏/年分红，未分类排在最后 */
+            marketSummaries: function () {
+                return (this.dashboard && this.dashboard.markets && this.dashboard.markets.markets)
+                    ? this.dashboard.markets.markets : [];
+            },
+            knownMarkets: function () {
+                return (this.dashboard && this.dashboard.markets && this.dashboard.markets.knownMarkets)
+                    ? this.dashboard.markets.knownMarkets : [];
+            },
+            unclassifiedMarketLabel: function () {
+                return (this.dashboard && this.dashboard.markets && this.dashboard.markets.unclassifiedLabel)
+                    ? this.dashboard.markets.unclassifiedLabel : '未分类';
+            },
+            /* 年度收息目标进度：目标空时其余字段仍展示组合测算值 */
+            annualTarget: function () {
+                return (this.dashboard && this.dashboard.target) ? this.dashboard.target : null;
+            },
+            annualTargetSet: function () {
+                return !!(this.annualTarget && this.annualTarget.annualTarget !== null
+                    && this.annualTarget.annualTarget !== undefined);
+            },
+            annualTargetPercent: function () {
+                var target = this.annualTarget;
+                if (!target || target.progress === null || target.progress === undefined) {
+                    return 0;
+                }
+                var value = toNumber(target.progress) || 0;
+                var percent = value * 100;
+                if (percent > 100) {
+                    return 100;
+                }
+                return percent < 0 ? 0 : Number(percent.toFixed(1));
+            },
+            /* 年度目标进度条状态：达成用 success */
+            annualTargetStatus: function () {
+                return (this.annualTarget && this.annualTarget.achieved) ? 'success' : '';
+            },
+            /* 12 个月收息柱状图：按 已到账 + 待发放 堆叠，柱高按全年最大月归一化 */
+            monthlyDividends: function () {                var raw = (this.dashboard && this.dashboard.monthlyDividends) ? this.dashboard.monthlyDividends : [];
+                var list = [];
+                for (var m = 1; m <= 12; m++) {
+                    var found = null;
+                    for (var i = 0; i < raw.length; i++) {
+                        if (raw[i] && raw[i].month === m) {
+                            found = raw[i];
+                            break;
+                        }
+                    }
+                    var item = found || {
+                        month: m,
+                        label: m + '月',
+                        receivedNet: 0,
+                        pendingNet: 0,
+                        count: 0,
+                        pendingCount: 0
+                    };
+                    var received = toNumber(item.receivedNet) || 0;
+                    var pending = toNumber(item.pendingNet) || 0;
+                    list.push({
+                        month: m,
+                        label: item.label || (m + '月'),
+                        receivedNet: received,
+                        pendingNet: pending,
+                        total: received + pending,
+                        count: item.count || 0,
+                        pendingCount: item.pendingCount || 0
+                    });
+                }
+                var max = 0;
+                list.forEach(function (item) {
+                    if (item.total > max) {
+                        max = item.total;
+                    }
+                });
+                return list.map(function (item) {
+                    return {
+                        month: item.month,
+                        label: item.label,
+                        receivedNet: item.receivedNet,
+                        pendingNet: item.pendingNet,
+                        total: item.total,
+                        count: item.count,
+                        pendingCount: item.pendingCount,
+                        receivedHeight: max > 0 ? Number((item.receivedNet / max * 100).toFixed(2)) : 0,
+                        pendingHeight: max > 0 ? Number((item.pendingNet / max * 100).toFixed(2)) : 0
+                    };
+                });
+            },
+            /* 当前月份（1-12），用于柱状图高亮当月 */
+            currentMonth: function () {
+                return new Date().getMonth() + 1;
+            },
+            /* 12 个月中收息最高的月份金额，用于柱状图脚注提示 */
+            monthlyMaxTotal: function () {
+                var max = 0;
+                (this.monthlyDividends || []).forEach(function (item) {
+                    if (item.total > max) {
+                        max = item.total;
+                    }
+                });
+                return max;
+            },
+            /* 12 个月收息合计，用于柱状图标题提示 */
+            monthlyDividendTotal: function () {
+                var list = this.monthlyDividends || [];
+                var total = 0;
+                list.forEach(function (item) {
+                    total += item.total;
+                });
+                return total;
+            },
+            /* 止盈止损提醒：统计触及或临近（±3% 内）的持仓，供持有页顶部提示 */
+            targetAlerts: function () {
+                var alerts = [];
+                var money = function (value) {
+                    var number = toNumber(value);
+                    return number === null ? '—' : number.toFixed(2);
+                };
+                var pctText = function (value) {
+                    var number = toNumber(value);
+                    if (number === null) {
+                        return '';
+                    }
+                    var percent = number * 100;
+                    return (percent >= 0 ? '+' : '') + percent.toFixed(2) + '%';
+                };
+                this.stocks.forEach(function (stock) {
+                    if (!stock.hasOpenPosition) {
+                        return;
+                    }
+                    var price = toNumber(stock.currentPrice);
+                    if (price === null || price <= 0) {
+                        return;
+                    }
+                    var profit = toNumber(stock.stopProfitPrice);
+                    var loss = toNumber(stock.stopLossPrice);
+                    var profitDist = toNumber(stock.stopProfitDistance);
+                    var lossDist = toNumber(stock.stopLossDistance);
+                    if (stock.stopProfitHit) {
+                        alerts.push({ key: stock.id + '-profit', id: stock.id, row: stock, name: stock.name, type: 'profit', level: 'hit', text: '已达止盈价 ' + money(profit) });
+                    } else if (profitDist !== null && profitDist <= 0.03) {
+                        alerts.push({ key: stock.id + '-profit', id: stock.id, row: stock, name: stock.name, type: 'profit', level: 'near', text: '接近止盈价 ' + money(profit) + '（距 ' + pctText(profitDist) + '）' });
+                    }
+                    if (stock.stopLossHit) {
+                        alerts.push({ key: stock.id + '-loss', id: stock.id, row: stock, name: stock.name, type: 'loss', level: 'hit', text: '已达止损价 ' + money(loss) });
+                    } else if (lossDist !== null && lossDist >= -0.03) {
+                        alerts.push({ key: stock.id + '-loss', id: stock.id, row: stock, name: stock.name, type: 'loss', level: 'near', text: '接近止损价 ' + money(loss) + '（距 ' + pctText(lossDist) + '）' });
+                    }
+                });
+                return alerts;
             },
             /* 测算明细里按年分红倒序，只展示有值的；无预估的单独提示 */
             forecastRows: function () {
@@ -430,12 +694,24 @@
                 return this.allTags.join('|');
             },
             /* 持仓表只展示命中筛选标签的股票；多个标签之间是「或」的关系；
-             * 分组筛选与标签筛选是「与」的关系，分组为「未分组」时匹配 group 为空的股票 */
+             * 分组筛选、市场筛选与标签筛选是「与」的关系，分组为「未分组」时匹配 group 为空的股票，
+             * 市场为「未分类」时匹配 market 为空的股票 */
             visibleStocks: function () {
                 var selected = this.tagFilter || [];
                 var group = this.groupFilter;
+                var market = this.marketFilter;
                 var self = this;
                 return this.stocks.filter(function (stock) {
+                    if (market) {
+                        var marketName = (stock.market || '').trim();
+                        if (market === (self.unclassifiedMarketLabel || '未分类')) {
+                            if (marketName !== '') {
+                                return false;
+                            }
+                        } else if (marketName !== market) {
+                            return false;
+                        }
+                    }
                     if (group) {
                         var name = (stock.group || '').trim();
                         if (group === (self.ungroupedLabel || '未分组')) {
@@ -454,6 +730,203 @@
                         return tags.indexOf(tag) >= 0;
                     });
                 });
+            },
+            /* 心选：按分组筛选；分组为「未分组」时匹配 group 为空的条目 */
+            visibleWishlist: function () {
+                var group = this.wishlistGroupFilter;
+                var self = this;
+                if (!group) {
+                    return this.wishlist;
+                }
+                return this.wishlist.filter(function (item) {
+                    var name = (item.group || '').trim();
+                    if (group === (self.wishlistUngroupedLabel || '未分组')) {
+                        return name === '';
+                    }
+                    return name === group;
+                });
+            },
+            /* 心选统计：关注只数、所处网格档位分布、专属网格数量、已规划建仓数量 */
+            wishlistStats: function () {
+                var stats = { total: this.wishlist.length, buy: 0, hold: 0, sell: 0, customGrid: 0, planned: 0 };
+                this.wishlist.forEach(function (item) {
+                    if (item.gridAction === 'buy') {
+                        stats.buy += 1;
+                    } else if (item.gridAction === 'sell') {
+                        stats.sell += 1;
+                    } else if (item.gridAction === 'hold') {
+                        stats.hold += 1;
+                    }
+                    if (item.gridSource === 'custom') {
+                        stats.customGrid += 1;
+                    }
+                    if (item.buildPlan) {
+                        stats.planned += 1;
+                    }
+                });
+                return stats;
+            },
+            /* 当前正在编辑的心选条目；新增或已删除时为 null */
+            wishlistEditingRow: function () {
+                var id = this.wishlistEditingId;
+                if (id === null || id === undefined) {
+                    return null;
+                }
+                for (var i = 0; i < this.wishlist.length; i++) {
+                    if (this.wishlist[i].id === id) {
+                        return this.wishlist[i];
+                    }
+                }
+                return null;
+            },
+            /* 心选弹窗底部实时口径提示：按目标股息率换算目标价 / 按现价测算距目标距离 */
+            wishlistTargetPreview: function () {
+                var self = this;
+                var form = this.wishlistForm || {};
+                var price = toNumber(form.currentPrice);
+                var dps = toNumber(form.dps);
+                if (form.targetMode === 'yield') {
+                    if (dps === null || dps <= 0) {
+                        return '';
+                    }
+                    var buyYield = toNumber(form.targetBuyYield);
+                    var sellYield = toNumber(form.targetSellYield);
+                    var hasBuy = buyYield !== null && buyYield > 0;
+                    var hasSell = sellYield !== null && sellYield > 0;
+                    if (!hasBuy && !hasSell) {
+                        return '';
+                    }
+                    var parts = [];
+                    if (hasBuy) {
+                        parts.push('目标买入 ≈ ' + self.money(round2(dps * 100 / buyYield)));
+                    }
+                    if (hasSell) {
+                        parts.push('目标卖出 ≈ ' + self.money(round2(dps * 100 / sellYield)));
+                    }
+                    var text = '按 DPS ' + self.money(dps, 4) + ' 换算：' + parts.join(' · ');
+                    if (price !== null && price > 0) {
+                        text += '；按现价 ' + self.money(price) + ' 当前股息率 ' + (dps * 100 / price).toFixed(2) + '%';
+                    }
+                    return text;
+                }
+                var buy = toNumber(form.targetBuyPrice);
+                var sell = toNumber(form.targetSellPrice);
+                if (price === null || price <= 0 || (buy === null && sell === null)) {
+                    return '';
+                }
+                var gapText = function (gap) {
+                    var pct = gap / price * 100;
+                    var sign = pct > 0 ? '+' : '';
+                    return (gap <= 0 ? '已到价 ' : '还差 ') + self.signed(gap) + '（' + sign + pct.toFixed(2) + '%）';
+                };
+                var segments = [];
+                if (buy !== null) {
+                    segments.push('买入 ' + gapText(round2(buy - price)));
+                }
+                if (sell !== null) {
+                    segments.push('卖出 ' + gapText(round2(sell - price)));
+                }
+                return '按现价 ' + self.money(price) + '：' + segments.join(' · ');
+            },
+            /* 网格弹窗底部预览：按股息率升序展示档位链条，并提示无效档位 */
+            gridDialogPreview: function () {
+                var tiers = this.gridDialogTiers || [];
+                var valid = [];
+                var invalid = 0;
+                tiers.forEach(function (tier) {
+                    var y = toNumber(tier && tier.yield);
+                    if (y === null || y < 0) {
+                        invalid += 1;
+                        return;
+                    }
+                    valid.push({
+                        yield: y,
+                        action: tier.action === 'buy' ? 'buy' : (tier.action === 'sell' ? 'sell' : 'hold'),
+                        label: (tier.label || '').trim()
+                    });
+                });
+                var actionText = function (action) {
+                    return action === 'buy' ? '买入' : (action === 'sell' ? '卖出' : '合理');
+                };
+                if (!valid.length) {
+                    var empty = this.gridDialogScope === 'item'
+                        ? '当前没有有效档位：保存后清空专属档位，沿用全局模板。'
+                        : '当前没有有效档位：保存后恢复内置默认模板。';
+                    return invalid ? '有 ' + invalid + ' 档未填写有效股息率，保存时请补全或删除。' + empty : empty;
+                }
+                valid.sort(function (a, b) {
+                    return a.yield - b.yield;
+                });
+                var chain = valid.map(function (t) {
+                    var yieldText = t.yield.toFixed(2).replace(/\.?0+$/, '');
+                    return yieldText + '% ' + actionText(t.action) + (t.label ? '（' + t.label + '）' : '');
+                }).join(' → ');
+                var text = '保存后共 ' + valid.length + ' 档，按股息率升序判定：' + chain;
+                if (invalid) {
+                    text += '；另有 ' + invalid + ' 档无效，保存时请补全或删除';
+                }
+                return text;
+            },
+            /* 建仓规划弹窗底部实时预览：按已执行/待执行算出实际与计划投入、下一批到价提示 */
+            buildPlanPreview: function () {
+                var self = this;
+                var form = this.buildPlanForm || {};
+                var batches = form.batches || [];
+                if (!batches.length) {
+                    var rawTotal = toNumber(form.totalAmount);
+                    if (rawTotal !== null && rawTotal > 0) {
+                        return '只填了计划总投入 ' + this.money(rawTotal) + '，尚未拆分批次；保存后仍视为有效规划。';
+                    }
+                    return '';
+                }
+                var planned = 0;
+                var doneAmount = 0;
+                var doneCount = 0;
+                var pending = [];
+                batches.forEach(function (batch) {
+                    var price = toNumber(batch.price);
+                    var amount = toNumber(batch.amount);
+                    var quantity = toNumber(batch.quantity);
+                    var planAmount = amount !== null ? amount : (price !== null && price > 0 && quantity !== null && quantity > 0
+                        ? round2(price * quantity) : null);
+                    if (planAmount !== null && planAmount >= 0) {
+                        planned += planAmount;
+                    }
+                    if (batch.status === 'done') {
+                        doneCount += 1;
+                        var executedPrice = toNumber(batch.executedPrice);
+                        var executedQuantity = toNumber(batch.executedQuantity);
+                        if (executedPrice !== null && executedPrice > 0 && executedQuantity !== null && executedQuantity > 0) {
+                            doneAmount += round2(executedPrice * executedQuantity);
+                        } else if (planAmount !== null) {
+                            doneAmount += planAmount;
+                        }
+                    } else if (price !== null && price > 0) {
+                        pending.push(price);
+                    }
+                });
+                var total = toNumber(form.totalAmount);
+                if (total === null || total <= 0) {
+                    total = round2(planned);
+                }
+                var text = '共 ' + batches.length + ' 批，已执行 ' + doneCount + ' 批，已建仓 ' + this.money(doneAmount) +
+                    '，剩余 ' + this.money(Math.max(total - doneAmount, 0));
+                if (total > 0) {
+                    text += '，进度 ' + Math.min(100, doneAmount * 100 / total).toFixed(1) + '%';
+                }
+                if (pending.length) {
+                    var next = Math.max.apply(null, pending);
+                    var price = toNumber(self.buildPlanRow && self.buildPlanRow.currentPrice);
+                    if (price !== null && price > 0) {
+                        var gap = round2(next - price);
+                        text += '；下一批 ' + this.money(next) + (gap <= 0 ? ' 已到价' : '，还差 ' + this.signed(gap) + '（' + this.signedPct(gap * 100 / price) + '）');
+                    } else {
+                        text += '；下一批触发价 ' + this.money(next);
+                    }
+                } else {
+                    text += '；所有批次已执行';
+                }
+                return text;
             },
             /* 当前下钻的股票；股票被删除或数据未加载时为 null */
             /* 模拟弹窗使用的市场口径：与费率设置同一套归一化，ETF 归入「基金」 */
@@ -821,6 +1294,8 @@
             var self = this;
             this.onViewportResize = function () {
                 self.viewportHeight = window.innerHeight;
+                self.viewportWidth = window.innerWidth;
+                self.relayoutTables();
             };
             window.addEventListener('resize', this.onViewportResize);
             this.onViewPopState = function () {
@@ -917,82 +1392,19 @@
                 this.scrollTop();
                 this.relayoutTables();
             },
-            /* 打开分红日历：首次进入按当前年加载，之后复用已加载的年份 */
-            openCalendar: function () {
-                this.view = 'calendar';
-                this.selectedMonth = null;
+            /* 底部 Tab 切换 */
+            switchTab: function (view) {
+                if (view === this.activeTab && view === this.view) {
+                    return;
+                }
+                this.view = view;
+                this.activeStockId = null;
+                this.clearStockDeepLink();
                 this.scrollTop();
-                var year = (this.calendar && this.calendar.year) ? this.calendar.year : new Date().getFullYear();
-                if (!this.calendar || this.calendar.year !== year) {
-                    this.loadCalendar(year);
+                if (view === 'wishlist' && !this.wishlist.length) {
+                    this.loadWishlist();
                 }
-            },
-            loadCalendar: function (year, keepMonth) {
-                var self = this;
-                var month = keepMonth ? self.selectedMonth : null;
-                self.calendarLoading = true;
-                var url = '/api/dividends/calendar' + (year ? '?year=' + encodeURIComponent(year) : '');
-                return request(url).then(function (data) {
-                    self.calendar = data;
-                    var months = (data && data.months) ? data.months : [];
-                    self.selectedMonth = months.some(function (m) {
-                        return m.month === month && m.count;
-                    }) ? month : null;
-                }).catch(function (error) {
-                    self.$message.error('分红日历加载失败：' + error.message);
-                }).then(function () {
-                    self.calendarLoading = false;
-                });
-            },
-            shiftCalendarYear: function (delta) {
-                var year = (this.calendar && this.calendar.year ? this.calendar.year : new Date().getFullYear()) + delta;
-                this.loadCalendar(year);
-            },
-            selectMonth: function (month) {
-                if (!month.count) {
-                    this.selectedMonth = null;
-                    return;
-                }
-                this.selectedMonth = (this.selectedMonth === month.month) ? null : month.month;
-            },
-            /* 月份卡片金额：优先人民币，多币种时并列展示，不做汇率折算 */
-            monthNetText: function (month) {
-                if (!month || !month.count) {
-                    return '—';
-                }
-                var map = month.netByCurrency || {};
-                var keys = Object.keys(map);
-                if (!keys.length) {
-                    return '—';
-                }
-                var self = this;
-                return keys.map(function (currency) {
-                    return (currency === 'CNY' ? '¥' : currency + ' ') + self.money(map[currency]);
-                }).join(' / ');
-            },
-            /* 外币净分红汇总文案：人民币在顶部单独统计，这里只列非人民币币种，避免误读成汇率折算 */
-            foreignNetText: function () {
-                var map = (this.calendar && this.calendar.totals && this.calendar.totals.netByCurrency)
-                    ? this.calendar.totals.netByCurrency : {};
-                var self = this;
-                var parts = [];
-                Object.keys(map).forEach(function (currency) {
-                    if (currency && currency !== 'CNY') {
-                        parts.push(currency + ' ' + self.money(map[currency]));
-                    }
-                });
-                return parts.join(' / ');
-            },
-            /* 日历明细行编辑：转交给已有的分红弹窗（需要原始分红记录） */
-            openCalendarDividendEdit: function (item) {
-                var found = this.dividends.filter(function (row) {
-                    return row.id === item.id;
-                });
-                if (!found.length) {
-                    this.$message.warning('找不到该分红记录，可能已删除');
-                    return;
-                }
-                this.openDividendDialog(found[0]);
+                this.relayoutTables();
             },
             scrollTop: function () {
                 if (window.scrollTo) {
@@ -1004,7 +1416,7 @@
                 var self = this;
                 this.$nextTick(function () {
                     ['holdingsTable', 'activeTradesTable', 'activeDividendsTable',
-                        'ledgerTradesTable', 'ledgerDividendsTable'].forEach(function (ref) {
+                        'ledgerTradesTable', 'ledgerDividendsTable', 'wishlistTable'].forEach(function (ref) {
                         var table = self.$refs[ref];
                         if (table && typeof table.doLayout === 'function') {
                             table.doLayout();
@@ -1035,7 +1447,7 @@
                     this.view = 'holdings';
                     this.activeStockId = null;
                 }
-                if (this.view === 'holdings' || this.view === 'calendar') {
+                if (this.view === 'holdings') {
                     this.activeStockId = null;
                 }
             },
@@ -1061,16 +1473,47 @@
                 this.currentUser = null;
                 this.authChecked = true;
                 this.authMode = 'login';
+                this.authAgree = false;
+                this.agreementVisible = false;
+                this.authSubmitting = false;
                 this.authForm.password = '';
+                this.authForm.confirmPassword = '';
                 this.stocks = [];
                 this.summary = [];
                 this.trades = [];
                 this.dividends = [];
+                this.wishlist = [];
+                this.wishlistKnownGroups = [];
+                this.wishlistGroupFilter = '';
+                this.wishlistGlobalGrid = [];
+                this.wishlistGlobalGridCustom = false;
+                this.wishlistDialogVisible = false;
+                this.wishlistHistoryVisible = false;
+                this.wishlistHistory = null;
+                this.gridDialogVisible = false;
+                this.gridDialogRow = null;
                 this.view = 'holdings';
                 this.activeStockId = null;
             },
+            switchAuthMode: function (mode) {
+                var self = this;
+                this.authMode = mode === 'register' ? 'register' : 'login';
+                this.authForm.confirmPassword = '';
+                this.$nextTick(function () {
+                    if (self.$refs.authForm) {
+                        self.$refs.authForm.clearValidate();
+                    }
+                });
+            },
+            openAgreement: function () {
+                this.agreementVisible = true;
+            },
             submitAuth: function () {
                 var self = this;
+                if (!this.authAgree) {
+                    this.$message.warning('请先阅读并同意《账户与数据说明》');
+                    return;
+                }
                 this.$refs.authForm.validate(function (valid) {
                     if (!valid) {
                         return;
@@ -1083,6 +1526,7 @@
                     }).then(function (user) {
                         self.currentUser = user;
                         self.authForm.password = '';
+                        self.authForm.confirmPassword = '';
                         self.$message.success(isLogin ? '登录成功' : '注册成功，已自动登录');
                         self.loadSettings();
                         self.load();
@@ -1108,6 +1552,7 @@
                 var self = this;
                 self.loading = true;
                 self.loadDashboard();
+                self.loadWishlist();
                 request('/api/portfolio').then(function (data) {
                     if (data.costBasis) {
                         self.costBasis = data.costBasis;
@@ -1118,10 +1563,6 @@
                     self.dividends = data.dividends || [];
                     self.applyDeepLinkStock();
                     self.syncView();
-                    /* 分红日历与分红数据同源：改了分红/持仓后日历要跟着刷新，保留已选月份 */
-                    if (self.view === 'calendar' && self.calendar) {
-                        self.loadCalendar(self.calendar.year, true);
-                    }
                 }).catch(function (error) {
                     self.$message.error('加载失败：' + error.message);
                 }).then(function () {
@@ -1134,10 +1575,14 @@
             /* 测算 / 覆盖 / 分组一次拉全；接口失败不阻塞主流程，看板降级为不显示 */
             loadDashboard: function () {
                 var self = this;
+                var fallback = {
+                    forecast: null, coverage: null, groups: null,
+                    markets: null, target: null, monthlyDividends: []
+                };
                 return request('/api/dividends/dashboard').then(function (data) {
-                    self.dashboard = data || { forecast: null, coverage: null, groups: null };
+                    self.dashboard = data || fallback;
                 }).catch(function () {
-                    self.dashboard = { forecast: null, coverage: null, groups: null };
+                    self.dashboard = fallback;
                 });
             },
             openForecastDetail: function () {
@@ -1146,6 +1591,175 @@
             /* 点分组卡片：切到该分组筛选，再点一次取消 */
             toggleGroupFilter: function (group) {
                 this.groupFilter = (this.groupFilter === group) ? '' : group;
+            },
+            /* 点市场卡片：切到该市场筛选，再点一次取消 */
+            toggleMarketFilter: function (market) {
+                this.marketFilter = (this.marketFilter === market) ? '' : market;
+            },
+            clearHoldingFilters: function () {
+                this.tagFilter = [];
+                this.groupFilter = '';
+                this.marketFilter = '';
+            },
+
+            /* ---------- 年度收息目标 ---------- */
+            /* 目标保存后重新拉看板刷新达成进度与所需本金 */
+            refreshTargetViews: function () {
+                return this.loadDashboard();
+            },
+            openAnnualTarget: function () {
+                this.annualTargetInput = this.annualTarget ? toNumber(this.annualTarget.annualTarget) : null;
+                this.annualTargetDialogVisible = true;
+            },
+            saveAnnualTarget: function () {
+                var self = this;
+                var value = optionalNumber(self.annualTargetInput);
+                if (value !== null && value < 0) {
+                    self.$message.warning('年度收息目标不能为负');
+                    return;
+                }
+                self.annualTargetSaving = true;
+                request('/api/settings/annual-dividend-target', {
+                    method: 'PUT',
+                    body: { annualDividendTarget: value }
+                }).then(function () {
+                    self.$message.success(value ? '年度收息目标已保存' : '已清除年度收息目标');
+                    self.annualTargetDialogVisible = false;
+                    return self.refreshTargetViews();
+                }).catch(function (error) {
+                    self.$message.error('保存失败：' + error.message);
+                }).then(function () {
+                    self.annualTargetSaving = false;
+                });
+            },
+            /* 清空目标（值为 0 时后端按 null 处理） */
+            clearAnnualTarget: function () {
+                var self = this;
+                self.annualTargetInput = null;
+                self.annualTargetDialogVisible = false;
+                self.annualTargetSaving = true;
+                request('/api/settings/annual-dividend-target', {
+                    method: 'PUT',
+                    body: { annualDividendTarget: null }
+                }).then(function () {
+                    self.$message.success('已清除年度收息目标');
+                    return self.refreshTargetViews();
+                }).catch(function (error) {
+                    self.$message.error('清除失败：' + error.message);
+                }).then(function () {
+                    self.annualTargetSaving = false;
+                });
+            },
+
+            /* ---------- 止盈止损 ---------- */
+            /* 持仓表「止盈止损」列弹窗：只改这两个价，不动股票其余字段 */
+            openTargetsDialog: function (row) {
+                this.targetsEditingId = row ? row.id : null;
+                this.targetsForm = {
+                    stopProfitPrice: row ? toNumber(row.stopProfitPrice) : null,
+                    stopLossPrice: row ? toNumber(row.stopLossPrice) : null
+                };
+                this.targetsDialogVisible = true;
+            },
+            saveStockTargets: function () {
+                var self = this;
+                var id = self.targetsEditingId;
+                if (!id) {
+                    return;
+                }
+                var profit = optionalNumber(self.targetsForm.stopProfitPrice);
+                var loss = optionalNumber(self.targetsForm.stopLossPrice);
+                if (profit !== null && profit < 0) {
+                    self.$message.warning('止盈价不能为负');
+                    return;
+                }
+                if (loss !== null && loss < 0) {
+                    self.$message.warning('止损价不能为负');
+                    return;
+                }
+                self.targetsSaving = true;
+                request('/api/stocks/' + id + '/targets', {
+                    method: 'PATCH',
+                    body: { stopProfitPrice: profit, stopLossPrice: loss }
+                }).then(function () {
+                    self.$message.success('止盈止损已保存');
+                    self.targetsDialogVisible = false;
+                    self.load();
+                }).catch(function (error) {
+                    self.$message.error('保存失败：' + error.message);
+                }).then(function () {
+                    self.targetsSaving = false;
+                });
+            },
+            /* 距触发涨跌幅，正数带 +，显示为百分比 */
+            distanceText: function (value) {
+                var number = toNumber(value);
+                if (number === null) {
+                    return '';
+                }
+                var percent = number * 100;
+                var text = (percent >= 0 ? '+' : '') + percent.toFixed(2) + '%';
+                return text;
+            },
+            /* 该持仓是否已设置止盈或止损价 */
+            hasTargets: function (row) {
+                if (!row) {
+                    return false;
+                }
+                return toNumber(row.stopProfitPrice) !== null || toNumber(row.stopLossPrice) !== null;
+            },
+            /* 某个月份的柱状图提示：已到账 / 待发放 / 笔数 */
+            monthTitle: function (m) {
+                if (!m) {
+                    return '';
+                }
+                var text = m.label + '：已到账 ¥' + this.money(m.receivedNet);
+                if (m.pendingNet > 0) {
+                    text += '，待发放 ¥' + this.money(m.pendingNet) + '（' + m.pendingCount + ' 笔）';
+                }
+                return text + '，共 ' + m.count + ' 笔';
+            },
+            /* 币种金额 Map 的展示串，如「CNY 12,345.00 · HKD 2,000.00」 */
+            mapText: function (map) {
+                if (!map) {
+                    return '';
+                }
+                var self = this;
+                return Object.keys(map).map(function (currency) {
+                    return currency + ' ' + self.money(map[currency]);
+                }).join(' · ');
+            },
+            stopProfitHint: function (row) {
+                if (!row) {
+                    return '';
+                }
+                var profit = toNumber(row.stopProfitPrice);
+                if (profit === null) {
+                    return '尚未设置止盈价，点击设置';
+                }
+                var price = toNumber(row.currentPrice);
+                var base = '止盈价 ' + this.money(profit, 2);
+                if (price === null || price <= 0) {
+                    return base + '，填写现价后提供距触发提示';
+                }
+                base += '，距触发 ' + this.distanceText(row.stopProfitDistance);
+                return row.stopProfitHit ? base + '（已触及）' : base;
+            },
+            stopLossHint: function (row) {
+                if (!row) {
+                    return '';
+                }
+                var loss = toNumber(row.stopLossPrice);
+                if (loss === null) {
+                    return '尚未设置止损价，点击设置';
+                }
+                var price = toNumber(row.currentPrice);
+                var base = '止损价 ' + this.money(loss, 2);
+                if (price === null || price <= 0) {
+                    return base + '，填写现价后提供距触发提示';
+                }
+                base += '，距触发 ' + this.distanceText(row.stopLossDistance);
+                return row.stopLossHit ? base + '（已触及）' : base;
             },
             /* 持仓列表里直接改分组；传空表示移出分组 */
             changeStockGroup: function (row, value) {
@@ -1414,6 +2028,14 @@
                 var result = (number * 100).toFixed(2) + '%';
                 return number > 0 ? '+' + result : result;
             },
+            /* 比例转百分比（不带正号）：0.1234 → 12.34%，用于息率 / 收益率 / 进度率 */
+            ratePct: function (value) {
+                var number = toNumber(value);
+                if (number === null) {
+                    return '—';
+                }
+                return (number * 100).toFixed(2) + '%';
+            },
             /* 分红回本进度：0.4 → 40.0%；比例本身可超过 100%，照实显示不做封顶 */
             paybackPct: function (value) {
                 var number = toNumber(value);
@@ -1627,6 +2249,814 @@
                 });
             },
 
+            /* ---------- 心选（自选列表） ---------- */
+            loadWishlist: function () {
+                var self = this;
+                self.wishlistLoading = true;
+                return request('/api/wishlist').then(function (data) {
+                    self.wishlist = (data && data.items) || [];
+                    self.wishlistKnownGroups = (data && data.knownGroups) || [];
+                    self.wishlistUngroupedLabel = (data && data.ungroupedLabel) || '未分组';
+                    self.wishlistGlobalGrid = (data && data.yieldGrid) || [];
+                    self.wishlistGlobalGridCustom = !!(data && data.yieldGridCustom);
+                    if (self.wishlistGroupFilter &&
+                            self.wishlistGroupFilter !== self.wishlistUngroupedLabel &&
+                            self.wishlistKnownGroups.indexOf(self.wishlistGroupFilter) < 0) {
+                        self.wishlistGroupFilter = '';
+                    }
+                }).catch(function () {
+                    self.wishlist = self.wishlist || [];
+                }).then(function () {
+                    self.wishlistLoading = false;
+                    self.relayoutTables();
+                });
+            },
+            openWishlistDialog: function (row) {
+                var self = this;
+                self.wishlistEditingId = row ? row.id : null;
+                self.wishlistQuoteTip = '保存时不填现价，会自动获取最新行情';
+                self.wishlistLookupSeq += 1;
+                self.wishlistForm = {
+                    code: row ? row.code : '',
+                    name: row ? row.name : '',
+                    market: row ? row.market : 'A股',
+                    currency: row ? row.currency : 'CNY',
+                    currentPrice: row ? toNumber(row.currentPrice) : null,
+                    priceDate: row ? (row.priceDate || '') : '',
+                    note: row ? (row.note || '') : '',
+                    group: row ? (row.group || '') : '',
+                    dps: row ? toNumber(row.dps) : null,
+                    targetMode: row && row.targetMode === 'yield' ? 'yield' : 'price',
+                    targetBuyPrice: row ? toNumber(row.targetBuyPrice) : null,
+                    targetSellPrice: row ? toNumber(row.targetSellPrice) : null,
+                    targetBuyYield: row ? toNumber(row.targetBuyYield) : null,
+                    targetSellYield: row ? toNumber(row.targetSellYield) : null
+                };
+                self.wishlistDialogVisible = true;
+                self.$nextTick(function () {
+                    if (self.$refs.wishlistForm) {
+                        self.$refs.wishlistForm.clearValidate();
+                    }
+                });
+                if (!row && self.wishlistForm.code) {
+                    self.fetchWishlistQuote();
+                }
+            },
+            /* 心选代码 / 名称联想：行情源不可用时静默返回空列表 */
+            lookupWishlist: function (queryString, cb) {
+                var self = this;
+                var keyword = (queryString || '').trim();
+                if (!keyword) {
+                    cb([]);
+                    return;
+                }
+                self.wishlistLookupSeq += 1;
+                var seq = self.wishlistLookupSeq;
+                request('/api/stocks/search?q=' + encodeURIComponent(keyword) + '&limit=10')
+                    .then(function (data) {
+                        if (seq !== self.wishlistLookupSeq) {
+                            return;
+                        }
+                        cb((data && data.items) || []);
+                    })
+                    .catch(function () {
+                        if (seq === self.wishlistLookupSeq) {
+                            cb([]);
+                        }
+                    });
+            },
+            applyWishlistSuggestion: function (item) {
+                var self = this;
+                if (!item) {
+                    return;
+                }
+                self.wishlistForm.code = item.code || self.wishlistForm.code;
+                if (item.name) {
+                    self.wishlistForm.name = item.name;
+                }
+                if (item.market) {
+                    self.wishlistForm.market = item.market;
+                }
+                if (item.currency) {
+                    self.wishlistForm.currency = item.currency;
+                }
+                self.fetchWishlistQuote();
+            },
+            fetchWishlistQuote: function () {
+                var self = this;
+                var code = (self.wishlistForm.code || '').trim();
+                if (!code) {
+                    return;
+                }
+                self.wishlistQuoteLoading = true;
+                self.wishlistQuoteTip = '正在获取行情…';
+                request('/api/stocks/quote?code=' + encodeURIComponent(code) +
+                        '&market=' + encodeURIComponent(self.wishlistForm.market || 'A股'))
+                    .then(function (data) {
+                        if (data && data.available && data.price !== null && data.price !== undefined) {
+                            self.wishlistForm.currentPrice = Number(data.price);
+                            if (!self.wishlistForm.priceDate) {
+                                self.wishlistForm.priceDate = todayString();
+                            }
+                            var tip = '已获取最新价' + data.price;
+                            if (data.changePercent !== null && data.changePercent !== undefined) {
+                                tip += '（当日 ' + data.changePercent + '%）';
+                            }
+                            self.wishlistQuoteTip = tip;
+                        } else {
+                            self.wishlistQuoteTip = '未取到行情，请手动填写现价';
+                        }
+                    })
+                    .catch(function (error) {
+                        self.wishlistQuoteTip = '行情获取失败：' + error.message;
+                    })
+                    .then(function () {
+                        self.wishlistQuoteLoading = false;
+                    });
+            },
+            submitWishlist: function () {
+                var self = this;
+                this.$refs.wishlistForm.validate(function (valid) {
+                    if (!valid) {
+                        return;
+                    }
+                    var payload = {
+                        code: self.wishlistForm.code,
+                        name: self.wishlistForm.name,
+                        market: self.wishlistForm.market,
+                        currency: self.wishlistForm.currency,
+                        currentPrice: optionalNumber(self.wishlistForm.currentPrice),
+                        priceDate: emptyToNull(self.wishlistForm.priceDate),
+                        note: emptyToNull(self.wishlistForm.note),
+                        group: emptyToNull(self.wishlistForm.group),
+                        dps: optionalNumber(self.wishlistForm.dps),
+                        targetMode: self.wishlistForm.targetMode === 'yield' ? 'yield' : 'price',
+                        targetBuyPrice: optionalNumber(self.wishlistForm.targetBuyPrice),
+                        targetSellPrice: optionalNumber(self.wishlistForm.targetSellPrice),
+                        targetBuyYield: optionalNumber(self.wishlistForm.targetBuyYield),
+                        targetSellYield: optionalNumber(self.wishlistForm.targetSellYield)
+                    };
+                    self.saving = true;
+                    var promise = self.wishlistEditingId
+                        ? request('/api/wishlist/' + self.wishlistEditingId, { method: 'PUT', body: payload })
+                        : request('/api/wishlist', { method: 'POST', body: payload });
+                    promise.then(function () {
+                        self.$message.success('已保存');
+                        self.wishlistDialogVisible = false;
+                        self.loadWishlist();
+                    }).catch(function (error) {
+                        self.$message.error('保存失败：' + error.message);
+                    }).then(function () {
+                        self.saving = false;
+                    });
+                });
+            },
+            /* 心选列表里直接改现价 */
+            saveWishlistPrice: function (row) {
+                var self = this;
+                var price = optionalNumber(row.currentPrice);
+                request('/api/wishlist/' + row.id + '/price', {
+                    method: 'PATCH',
+                    body: { price: price }
+                }).then(function () {
+                    self.$message.success('现价已更新');
+                    self.loadWishlist();
+                }).catch(function (error) {
+                    self.$message.error('保存失败：' + error.message);
+                    self.loadWishlist();
+                });
+            },
+            removeWishlist: function (row) {
+                var self = this;
+                self.$confirm('把「' + row.name + '」移出心选？不会影响已记入持仓的记录。', '确认删除', {
+                    type: 'warning',
+                    confirmButtonText: '移出心选'
+                }).then(function () {
+                    return request('/api/wishlist/' + row.id, { method: 'DELETE' });
+                }).then(function () {
+                    self.$message.success('已移出心选');
+                    self.loadWishlist();
+                }).catch(function (error) {
+                    if (error !== 'cancel' && error !== 'close') {
+                        self.$message.error('删除失败：' + (error.message || error));
+                    }
+                });
+            },
+            refreshWishlistPrices: function () {
+                var self = this;
+                if (self.wishlistRefreshing) {
+                    return null;
+                }
+                self.wishlistRefreshing = true;
+                return request('/api/wishlist/refresh-prices', { method: 'POST' })
+                    .then(function (data) {
+                        var updated = (data && data.updated) || 0;
+                        var failed = (data && data.failed) || 0;
+                        if (failed > 0) {
+                            self.$message.warning('已更新 ' + updated + ' 只现价，' +
+                                failed + ' 只未取到行情：' + (data.failedCodes || []).join('、'));
+                        } else if (updated > 0) {
+                            self.$message.success('已更新 ' + updated + ' 只现价');
+                        } else {
+                            self.$message.info('没有需要刷新的心选');
+                        }
+                        self.loadWishlist();
+                    })
+                    .catch(function (error) {
+                        self.$message.error('刷新现价失败：' + error.message);
+                    })
+                    .then(function () {
+                        self.wishlistRefreshing = false;
+                    });
+            },
+            /* 心选转记持仓：复用添加股票弹窗，带入名称、代码、市场与现价 */
+            convertWishlistToStock: function (item) {
+                if (!item) {
+                    return;
+                }
+                this.wishlistDialogVisible = false;
+                this.openStockDialog({
+                    id: null,
+                    code: item.code,
+                    name: item.name,
+                    market: item.market,
+                    currency: item.currency,
+                    currentPrice: toNumber(item.currentPrice),
+                    priceDate: item.priceDate || null,
+                    note: item.note || '',
+                    tags: [],
+                    group: item.group || '',
+                    dps: toNumber(item.dps)
+                });
+            },
+
+            /* ---------- 心选扩展：分组 / 目标留痕 / 股息率网格 ---------- */
+            /* 列表内快速改分组；传空表示未分组，失败时重载恢复 */
+            changeWishlistGroup: function (row, value) {
+                var self = this;
+                var group = (value === null || value === undefined) ? '' : String(value).trim();
+                var previous = row.group || '';
+                row.group = group || null;
+                request('/api/wishlist/' + row.id + '/group', { method: 'PATCH', body: { group: group } })
+                    .then(function () {
+                        self.$message.success('分组已更新');
+                        self.loadWishlist();
+                    })
+                    .catch(function (error) {
+                        row.group = previous || null;
+                        self.$message.error('分组更新失败：' + error.message);
+                        self.loadWishlist();
+                    });
+            },
+            /* 「更多」下拉：建仓规划 / 目标记录 / 专属网格 / 移出心选 */
+            handleWishlistCommand: function (command) {
+                if (!command || !command.row) {
+                    return;
+                }
+                var row = command.row;
+                if (command.action === 'buildPlan') {
+                    this.openBuildPlanDialog(row);
+                } else if (command.action === 'history') {
+                    this.openWishlistHistory(row);
+                } else if (command.action === 'grid') {
+                    this.openGridDialog('item', row);
+                } else if (command.action === 'remove') {
+                    this.removeWishlist(row);
+                }
+            },
+            /* 目标变更留痕弹窗：打开即拉一次记录 */
+            openWishlistHistory: function (row) {
+                var self = this;
+                if (!row) {
+                    return;
+                }
+                self.wishlistHistory = { name: row.name, code: row.code, items: [] };
+                self.wishlistHistoryVisible = true;
+                self.wishlistHistoryLoading = true;
+                request('/api/wishlist/' + row.id + '/target-history')
+                    .then(function (data) {
+                        if (self.wishlistHistory) {
+                            self.wishlistHistory.items = (data && data.items) || [];
+                        }
+                    })
+                    .catch(function (error) {
+                        self.$message.error('读取目标记录失败：' + error.message);
+                    })
+                    .then(function () {
+                        self.wishlistHistoryLoading = false;
+                    });
+            },
+            /* 目标股息率换算目标价：dps × 100 ÷ 目标股息率；任一缺失返回 null */
+            historyConverted: function (row) {
+                var result = { buy: null, sell: null };
+                if (!row || row.mode !== 'yield') {
+                    return result;
+                }
+                var dps = toNumber(row.dps);
+                if (dps === null || dps <= 0) {
+                    return result;
+                }
+                var buyYield = toNumber(row.targetBuyYield);
+                var sellYield = toNumber(row.targetSellYield);
+                if (buyYield !== null && buyYield > 0) {
+                    result.buy = round2(dps * 100 / buyYield);
+                }
+                if (sellYield !== null && sellYield > 0) {
+                    result.sell = round2(dps * 100 / sellYield);
+                }
+                return result;
+            },
+            /* 股息率数值已是百分数（5 = 5%），直接保留两位展示 */
+            yieldPct: function (value) {
+                var number = toNumber(value);
+                if (number === null) {
+                    return '—';
+                }
+                return number.toFixed(2) + '%';
+            },
+            /* 带符号的百分比展示：正数补 +，用于距目标涨跌幅 */
+            signedPct: function (value) {
+                var number = toNumber(value);
+                if (number === null) {
+                    return '—';
+                }
+                return (number > 0 ? '+' : '') + number.toFixed(2) + '%';
+            },
+            /* 是否有可展示的距目标数据 */
+            hasGap: function (row) {
+                return !!row && ((row.buyGap !== null && row.buyGap !== undefined)
+                    || (row.sellGap !== null && row.sellGap !== undefined));
+            },
+            /* 网格动作 → el-tag 类型：高息买入用红色（涨），低息卖出用绿色（跌），合理区灰色 */
+            gridActionTag: function (action) {
+                if (action === 'buy') {
+                    return 'danger';
+                }
+                if (action === 'sell') {
+                    return 'success';
+                }
+                return 'info';
+            },
+            gridActionText: function (action) {
+                if (action === 'buy') {
+                    return '买入';
+                }
+                if (action === 'sell') {
+                    return '卖出';
+                }
+                return '合理';
+            },
+            /* 估值水位：0~100 的百分位，进度条与颜色分段 */
+            valuationBar: function (percentile) {
+                var number = toNumber(percentile);
+                if (number === null) {
+                    return 0;
+                }
+                if (number < 0) {
+                    return 0;
+                }
+                if (number > 100) {
+                    return 100;
+                }
+                return number;
+            },
+            valuationColor: function (percentile) {
+                var number = toNumber(percentile);
+                if (number === null) {
+                    return '#C0C4CC';
+                }
+                if (number <= 30) {
+                    return '#18A058';
+                }
+                if (number <= 70) {
+                    return '#FA8C16';
+                }
+                return '#E34D4D';
+            },
+            valuationLevel: function (percentile) {
+                var number = toNumber(percentile);
+                if (number === null) {
+                    return '';
+                }
+                if (number <= 30) {
+                    return '低位';
+                }
+                if (number <= 70) {
+                    return '中位';
+                }
+                return '高位';
+            },
+            valuationHint: function (row) {
+                if (!row || row.valuationPercentile === null || row.valuationPercentile === undefined) {
+                    return '';
+                }
+                var low = toNumber(row.valuationLow);
+                var high = toNumber(row.valuationHigh);
+                var text = '估值水位 = 现价在近一年日 K 收盘价区间中的位置（0 为最低，100 为最高）';
+                if (row.valuationDays) {
+                    text += '；样本 ' + row.valuationDays + ' 个交易日';
+                }
+                if (low !== null && high !== null) {
+                    text += '，区间 ' + this.money(low) + ' ~ ' + this.money(high);
+                }
+                return text + '；数据取不到时显示「—」';
+            },
+            /* 切换目标模式时清掉另一套口径的草稿，避免两套目标混在一起 */
+            onWishlistTargetModeChange: function (mode) {
+                if (mode === 'yield') {
+                    this.wishlistForm.targetBuyPrice = null;
+                    this.wishlistForm.targetSellPrice = null;
+                } else {
+                    this.wishlistForm.targetBuyYield = null;
+                    this.wishlistForm.targetSellYield = null;
+                }
+            },
+            /* 内置默认股息率网格：与后端 DEFAULT_TIERS 保持一致 */
+            defaultGridTiers: function () {
+                return [
+                    { yield: 0, action: 'sell', label: '低息区' },
+                    { yield: 3, action: 'hold', label: '合理区' },
+                    { yield: 5, action: 'buy', label: '高息区' }
+                ];
+            },
+            /* 后端档位（yieldPct）转弹窗草稿（yield，字符串便于输入） */
+            toGridDraft: function (tiers) {
+                return (tiers || []).map(function (tier) {
+                    var y = tier ? toNumber(tier.yield) : null;
+                    return {
+                        yield: y === null ? '' : String(y),
+                        action: tier && (tier.action === 'buy' || tier.action === 'sell') ? tier.action : 'hold',
+                        label: (tier && tier.label) || ''
+                    };
+                });
+            },
+            /* 打开股息率网格配置弹窗：global 编辑全局模板；item 编辑单股专属档位 */
+            openGridDialog: function (scope, row) {
+                var self = this;
+                var isItem = scope === 'item' && row;
+                self.gridDialogScope = isItem ? 'item' : 'global';
+                self.gridDialogRow = isItem ? row : null;
+                if (isItem) {
+                    var hasCustom = row.gridSource === 'custom' && row.gridTiers && row.gridTiers.length;
+                    self.gridDialogTiers = self.toGridDraft(hasCustom ? row.gridTiers : self.wishlistGlobalGrid);
+                    self.gridDialogVisible = true;
+                    return;
+                }
+                self.gridDialogTiers = self.toGridDraft(self.wishlistGlobalGrid);
+                self.gridDialogVisible = true;
+                request('/api/wishlist/yield-grid').then(function (data) {
+                    if (self.gridDialogScope === 'global' && self.gridDialogVisible) {
+                        self.wishlistGlobalGrid = (data && data.tiers) || self.wishlistGlobalGrid;
+                        self.gridDialogTiers = self.toGridDraft(self.wishlistGlobalGrid);
+                    }
+                }).catch(function () {
+                    if (!self.gridDialogTiers.length) {
+                        self.gridDialogTiers = self.toGridDraft(self.defaultGridTiers());
+                    }
+                });
+            },
+            addGridTier: function () {
+                if ((this.gridDialogTiers || []).length >= 10) {
+                    this.$message.warning('最多 10 档');
+                    return;
+                }
+                var last = this.gridDialogTiers.length
+                    ? toNumber(this.gridDialogTiers[this.gridDialogTiers.length - 1].yield) : null;
+                var next = last === null ? 0 : last + 1;
+                this.gridDialogTiers.push({ yield: String(next), action: 'hold', label: '' });
+            },
+            removeGridTier: function (index) {
+                if (index >= 0 && index < this.gridDialogTiers.length) {
+                    this.gridDialogTiers.splice(index, 1);
+                }
+            },
+            resetGridTiers: function () {
+                this.gridDialogTiers = this.toGridDraft(this.defaultGridTiers());
+            },
+            /* 清空单股专属档位：保存空数组后回到沿用全局模板 */
+            clearItemGrid: function () {
+                var self = this;
+                if (!self.gridDialogRow) {
+                    return;
+                }
+                request('/api/wishlist/' + self.gridDialogRow.id + '/yield-grid', {
+                    method: 'PUT',
+                    body: { tiers: [] }
+                }).then(function () {
+                    self.$message.success('已清空专属档位，沿用全局模板');
+                    self.gridDialogVisible = false;
+                    self.loadWishlist();
+                }).catch(function (error) {
+                    self.$message.error('清空失败：' + error.message);
+                });
+            },
+            /* 网格弹窗保存：校验每档股息率非负、按升序提交；空档位即恢复默认 / 清空 */
+            submitGridDialog: function () {
+                var self = this;
+                var tiers = [];
+                for (var i = 0; i < self.gridDialogTiers.length; i++) {
+                    var draft = self.gridDialogTiers[i] || {};
+                    var raw = draft.yield;
+                    if (raw === null || raw === undefined || String(raw).trim() === '') {
+                        self.$message.warning('第 ' + (i + 1) + ' 档请填写股息率，或删除该档');
+                        return;
+                    }
+                    var y = Number(raw);
+                    if (isNaN(y)) {
+                        self.$message.warning('第 ' + (i + 1) + ' 档股息率不是有效数字');
+                        return;
+                    }
+                    if (y < 0) {
+                        self.$message.warning('第 ' + (i + 1) + ' 档股息率不能为负');
+                        return;
+                    }
+                    tiers.push({
+                        yield: y,
+                        action: draft.action === 'buy' || draft.action === 'sell' ? draft.action : 'hold',
+                        label: (draft.label || '').trim()
+                    });
+                }
+                tiers.sort(function (a, b) {
+                    return a.yield - b.yield;
+                });
+                self.gridDialogSaving = true;
+                var isItem = self.gridDialogScope === 'item';
+                var promise;
+                if (isItem) {
+                    if (!self.gridDialogRow) {
+                        self.gridDialogSaving = false;
+                        return;
+                    }
+                    promise = request('/api/wishlist/' + self.gridDialogRow.id + '/yield-grid', {
+                        method: 'PUT',
+                        body: { tiers: tiers }
+                    });
+                } else {
+                    promise = request('/api/wishlist/yield-grid', {
+                        method: 'PUT',
+                        body: { tiers: tiers }
+                    });
+                }
+                promise.then(function (data) {
+                    self.$message.success(tiers.length ? '网格已保存' : (isItem ? '已清空专属档位' : '已恢复默认模板'));
+                    if (!isItem) {
+                        self.wishlistGlobalGrid = (data && data.tiers) || [];
+                        self.wishlistGlobalGridCustom = !!(data && data.custom);
+                    }
+                    self.gridDialogVisible = false;
+                    self.loadWishlist();
+                }).catch(function (error) {
+                    self.$message.error('保存失败：' + error.message);
+                }).then(function () {
+                    self.gridDialogSaving = false;
+                });
+            },
+
+            /* ---------- 心选扩展：建仓规划 ---------- */
+            /* 后端规划 → 弹窗草稿（字符串便于输入；已执行批次保留成交信息） */
+            toBuildBatchDraft: function (batch) {
+                var price = batch ? toNumber(batch.price) : null;
+                var amount = batch ? toNumber(batch.amount) : null;
+                var quantity = batch ? toNumber(batch.quantity) : null;
+                var executedPrice = batch ? toNumber(batch.executedPrice) : null;
+                var executedQuantity = batch ? toNumber(batch.executedQuantity) : null;
+                var done = !!batch && batch.status === 'done';
+                return {
+                    price: price === null ? '' : String(price),
+                    amount: amount === null ? '' : String(amount),
+                    quantity: quantity === null ? '' : String(quantity),
+                    status: done ? 'done' : 'pending',
+                    executedPrice: done && executedPrice !== null ? String(executedPrice) : '',
+                    executedQuantity: done && executedQuantity !== null ? String(executedQuantity) : '',
+                    executedAt: done && batch.executedAt ? batch.executedAt : (done ? todayString() : ''),
+                    note: batch && batch.note ? batch.note : ''
+                };
+            },
+            openBuildPlanDialog: function (row) {
+                var self = this;
+                if (!row) {
+                    return;
+                }
+                self.buildPlanRow = row;
+                var plan = row.buildPlan || null;
+                self.buildPlanForm = {
+                    totalAmount: plan && toNumber(plan.totalAmount) !== null ? String(toNumber(plan.totalAmount)) : '',
+                    note: plan && plan.note ? plan.note : '',
+                    batches: plan && plan.batches && plan.batches.length
+                        ? plan.batches.map(function (b) { return self.toBuildBatchDraft(b); })
+                        : []
+                };
+                self.buildPlanDialogVisible = true;
+            },
+            /* 新增一批：触发价默认取现价，金额默认已填总投入的 1/3（四舍五入到分） */
+            addBuildBatch: function () {
+                var batches = this.buildPlanForm.batches;
+                if (batches.length >= 20) {
+                    this.$message.warning('建仓批次最多 20 批');
+                    return;
+                }
+                var price = this.buildPlanRow ? toNumber(this.buildPlanRow.currentPrice) : null;
+                var total = toNumber(this.buildPlanForm.totalAmount);
+                var amount = total !== null && total > 0 ? String(round2(total / 3)) : '';
+                batches.push({
+                    price: price !== null && price > 0 ? String(price) : '',
+                    amount: amount,
+                    quantity: '',
+                    status: 'pending',
+                    executedPrice: '',
+                    executedQuantity: '',
+                    executedAt: '',
+                    note: ''
+                });
+            },
+            removeBuildBatch: function (index) {
+                if (index >= 0 && index < this.buildPlanForm.batches.length) {
+                    this.buildPlanForm.batches.splice(index, 1);
+                }
+            },
+            /* 切换为「已执行」时补默认执行日期与成交价，切回待执行时清掉成交字段 */
+            onBatchStatusChange: function (batch) {
+                if (!batch) {
+                    return;
+                }
+                if (batch.status === 'done') {
+                    if (!batch.executedAt) {
+                        batch.executedAt = todayString();
+                    }
+                    if (!batch.executedPrice && batch.price) {
+                        batch.executedPrice = batch.price;
+                    }
+                } else {
+                    batch.executedPrice = '';
+                    batch.executedQuantity = '';
+                    batch.executedAt = '';
+                }
+            },
+            /* 弹窗内单批触发价相对现价的差额：hit=true 表示已到价 */
+            planBatchGap: function (price) {
+                var trigger = toNumber(price);
+                var current = this.buildPlanRow ? toNumber(this.buildPlanRow.currentPrice) : null;
+                if (trigger === null || trigger <= 0 || current === null || current <= 0) {
+                    return { hit: false, gap: null, pct: null };
+                }
+                var gap = round2(trigger - current);
+                return { hit: gap <= 0, gap: gap, pct: gap * 100 / current };
+            },
+            planBatchGapText: function (price) {
+                var result = this.planBatchGap(price);
+                if (result.gap === null) {
+                    return '填写触发价后显示距现价';
+                }
+                return (result.hit ? '已到价 ' : '还差 ') + this.signed(result.gap) + '（' + this.signedPct(result.pct) + '）';
+            },
+            /* 列表内建仓进度：百分比保留 1 位，无有效总投入显示 — */
+            buildPlanPctText: function (pct) {
+                var number = toNumber(pct);
+                if (number === null) {
+                    return '—';
+                }
+                return number.toFixed(1) + '%';
+            },
+            /* 建仓进度条只接受 0~100 */
+            buildPlanBar: function (pct) {
+                var number = toNumber(pct);
+                if (number === null || number <= 0) {
+                    return 0;
+                }
+                return number > 100 ? 100 : number;
+            },
+            evalProgressColor: function (pct) {
+                var number = toNumber(pct);
+                if (number === null) {
+                    return '#C0C4CC';
+                }
+                if (number >= 100) {
+                    return '#18A058';
+                }
+                return '#FF6B35';
+            },
+            /* 保存建仓规划：前端先做必填校验，再整体提交（后端按触发价降序排序） */
+            submitBuildPlan: function () {
+                var self = this;
+                if (!self.buildPlanRow) {
+                    return;
+                }
+                var rawTotal = self.buildPlanForm.totalAmount;
+                var total = null;
+                if (rawTotal !== null && rawTotal !== undefined && String(rawTotal).trim() !== '') {
+                    total = Number(rawTotal);
+                    if (isNaN(total)) {
+                        self.$message.warning('计划总投入不是有效数字');
+                        return;
+                    }
+                    if (total < 0) {
+                        self.$message.warning('计划总投入不能为负');
+                        return;
+                    }
+                }
+                var batches = [];
+                for (var i = 0; i < self.buildPlanForm.batches.length; i++) {
+                    var d = self.buildPlanForm.batches[i] || {};
+                    var price = optionalNumber(d.price);
+                    if (price === null || price <= 0) {
+                        self.$message.warning('第 ' + (i + 1) + ' 批请填写大于 0 的触发价');
+                        return;
+                    }
+                    var amount = optionalNumber(d.amount);
+                    if (amount !== null && amount < 0) {
+                        self.$message.warning('第 ' + (i + 1) + ' 批计划金额不能为负');
+                        return;
+                    }
+                    var quantity = optionalNumber(d.quantity);
+                    if (quantity !== null && quantity <= 0) {
+                        self.$message.warning('第 ' + (i + 1) + ' 批计划股数必须大于 0');
+                        return;
+                    }
+                    if (amount === null && quantity === null) {
+                        self.$message.warning('第 ' + (i + 1) + ' 批请填写计划金额或股数');
+                        return;
+                    }
+                    var done = d.status === 'done';
+                    var item = {
+                        price: price,
+                        amount: amount,
+                        quantity: quantity,
+                        status: done ? 'done' : 'pending',
+                        executedPrice: null,
+                        executedQuantity: null,
+                        executedAt: null,
+                        note: emptyToNull(d.note)
+                    };
+                    if (done) {
+                        var executedAt = emptyToNull(d.executedAt);
+                        if (!executedAt) {
+                            self.$message.warning('第 ' + (i + 1) + ' 批已执行，请填写执行日期（YYYY-MM-DD）');
+                            return;
+                        }
+                        var executedPrice = optionalNumber(d.executedPrice);
+                        if (executedPrice !== null && executedPrice <= 0) {
+                            self.$message.warning('第 ' + (i + 1) + ' 批成交价需大于 0');
+                            return;
+                        }
+                        var executedQuantity = optionalNumber(d.executedQuantity);
+                        if (executedQuantity !== null && executedQuantity <= 0) {
+                            self.$message.warning('第 ' + (i + 1) + ' 批成交股数需大于 0');
+                            return;
+                        }
+                        item.executedAt = executedAt;
+                        item.executedPrice = executedPrice;
+                        item.executedQuantity = executedQuantity;
+                    }
+                    batches.push(item);
+                }
+                if (total === null && !batches.length) {
+                    self.$message.warning('请填写计划总投入，或至少添加一批买入计划');
+                    return;
+                }
+                self.buildPlanSaving = true;
+                request('/api/wishlist/' + self.buildPlanRow.id + '/build-plan', {
+                    method: 'PUT',
+                    body: { totalAmount: total, note: emptyToNull(self.buildPlanForm.note), batches: batches }
+                }).then(function () {
+                    self.$message.success('建仓规划已保存');
+                    self.buildPlanDialogVisible = false;
+                    self.loadWishlist();
+                }).catch(function (error) {
+                    self.$message.error('保存失败：' + error.message);
+                }).then(function () {
+                    self.buildPlanSaving = false;
+                });
+            },
+            /* 清空规划：提交空体，后端置空 build_plan */
+            clearBuildPlan: function () {
+                var self = this;
+                if (!self.buildPlanRow) {
+                    return;
+                }
+                self.$confirm('清空「' + self.buildPlanRow.name + '」的建仓规划？', '清空规划', {
+                    type: 'warning',
+                    confirmButtonText: '清空'
+                }).then(function () {
+                    self.buildPlanSaving = true;
+                    return request('/api/wishlist/' + self.buildPlanRow.id + '/build-plan', {
+                        method: 'PUT',
+                        body: {}
+                    }).then(function () {
+                        self.$message.success('已清空建仓规划');
+                        self.buildPlanDialogVisible = false;
+                        self.loadWishlist();
+                    }).catch(function (error) {
+                        self.$message.error('清空失败：' + error.message);
+                    }).then(function () {
+                        self.buildPlanSaving = false;
+                    });
+                }).catch(function (error) {
+                    if (error !== 'cancel' && error !== 'close') {
+                        self.$message.error('清空失败：' + (error.message || error));
+                    }
+                });
+            },
+
             /* ---------- 股票 ---------- */
             openStockDialog: function (row) {
                 var self = this;
@@ -1643,7 +3073,9 @@
                     note: row ? (row.note || '') : '',
                     tags: row && row.tags ? row.tags.slice() : [],
                     group: row ? (row.group || '') : '',
-                    dps: row ? toNumber(row.dps) : null
+                    dps: row ? toNumber(row.dps) : null,
+                    stopProfitPrice: row ? toNumber(row.stopProfitPrice) : null,
+                    stopLossPrice: row ? toNumber(row.stopLossPrice) : null
                 };
                 self.stockDialogVisible = true;
                 self.$nextTick(function () {
@@ -1732,7 +3164,9 @@
                         note: emptyToNull(self.stockForm.note),
                         tags: self.stockForm.tags || [],
                         group: emptyToNull(self.stockForm.group),
-                        dps: optionalNumber(self.stockForm.dps)
+                        dps: optionalNumber(self.stockForm.dps),
+                        stopProfitPrice: optionalNumber(self.stockForm.stopProfitPrice),
+                        stopLossPrice: optionalNumber(self.stockForm.stopLossPrice)
                     };
                     self.saving = true;
                     var promise = self.stockEditingId

@@ -43,5 +43,17 @@ public record StockMetrics(
         /** 持仓分组，空表示未分组 */
         String group,
         /** 预估每股年度分红（手填值，未填为空） */
-        BigDecimal dps) {
+        BigDecimal dps,
+        /** 止盈价（原币种），空表示未设置 */
+        BigDecimal stopProfitPrice,
+        /** 止损价（原币种），空表示未设置 */
+        BigDecimal stopLossPrice,
+        /** 距止盈价涨跌幅 = (止盈价 − 现价) ÷ 现价；未设置或无现价时为空 */
+        BigDecimal stopProfitDistance,
+        /** 距止损价涨跌幅 = (止损价 − 现价) ÷ 现价（负数）；未设置或无现价时为空 */
+        BigDecimal stopLossDistance,
+        /** 现价已达到或超过止盈价 */
+        boolean stopProfitHit,
+        /** 现价已达到或低于止损价 */
+        boolean stopLossHit) {
 }

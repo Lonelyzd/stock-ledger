@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS stocks (
     grp           TEXT,
     -- 预估每股年度分红（原币种），为空时由近 12 个月实收分红推算
     dps           REAL,
+    -- 止盈价 / 止损价（原币种），可空；只做持仓列表触发提示，不影响盈亏核算
+    stop_profit_price REAL,
+    stop_loss_price   REAL,
     created_at    TEXT    NOT NULL,
     UNIQUE (user_id, code, market)
 );
@@ -89,8 +92,69 @@ CREATE TABLE IF NOT EXISTS dividend_goals (
 CREATE INDEX IF NOT EXISTS idx_goals_user ON dividend_goals(user_id, sort_order, id);
 
 -- 用户级偏好：成本口径（average 加权平均 / diluted 摊薄 / dilutedDividend 分红摊薄），一个用户一行。
+-- annual_dividend_target 为年度收息目标（人民币，可空），用于持有页展示目标达成进度。
 CREATE TABLE IF NOT EXISTS user_prefs (
+    user_id               INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    cost_basis            TEXT    NOT NULL DEFAULT 'average',
+    annual_dividend_target REAL,
+    updated_at            TEXT    NOT NULL
+);
+
+-- 心选（自选列表）：放进心选的股票，只跟踪现价与备注，不产生持仓 / 流水，可一键转为持仓。
+-- 完善版（对标股息罐罐）：支持分组、目标买卖价 / 目标股息率双模式、股息率网格单股覆盖；
+-- 目标变更历史见 wishlist_target_history，全局股息率网格模板见 wishlist_yield_grid。
+-- 同一用户下（code + market）唯一；user_id 关联账户，删除用户时级联清理。
+CREATE TABLE IF NOT EXISTS wishlist (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id           INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code              TEXT    NOT NULL,
+    name              TEXT    NOT NULL,
+    market            TEXT    NOT NULL DEFAULT 'A股',
+    currency          TEXT    NOT NULL DEFAULT 'CNY',
+    current_price     REAL,
+    price_date        TEXT,
+    note              TEXT,
+    -- 心选分组（单选，如「高息蓝筹」），空表示未分组
+    grp               TEXT,
+    -- 预估每股年度分红（原币种），用于按目标股息率换算目标价与股息率网格
+    dps               REAL,
+    -- 目标模式：price=按目标价，yield=按目标股息率
+    target_mode       TEXT    NOT NULL DEFAULT 'price',
+    target_buy_price  REAL,
+    target_sell_price REAL,
+    target_buy_yield  REAL,
+    target_sell_yield REAL,
+    -- 单股专属股息率网格档位（JSON 数组），为空表示沿用全局模板
+    yield_grid        TEXT,
+    -- 建仓规划（JSON：{totalAmount, note, updatedAt, batches:[{price, amount, quantity, status, ...}]}），
+    -- 为空表示未规划；不建独立表，随心选条目级联清理
+    build_plan        TEXT,
+    created_at        TEXT    NOT NULL,
+    UNIQUE (user_id, code, market)
+);
+
+CREATE INDEX IF NOT EXISTS idx_wishlist_user ON wishlist(user_id);
+
+-- 心选目标变化留痕：每次新增 / 编辑导致目标参数变化时自动追加一条，可回查。
+CREATE TABLE IF NOT EXISTS wishlist_target_history (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id           INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    wishlist_id       INTEGER NOT NULL REFERENCES wishlist(id) ON DELETE CASCADE,
+    mode              TEXT    NOT NULL DEFAULT 'price',
+    target_buy_price  REAL,
+    target_sell_price REAL,
+    target_buy_yield  REAL,
+    target_sell_yield REAL,
+    dps               REAL,
+    note              TEXT,
+    changed_at        TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_wishlist_history_user ON wishlist_target_history(user_id, wishlist_id, id);
+
+-- 全局股息率网格模板：每用户一套，tiers 为 JSON 数组 [{yield, action, label}]。
+CREATE TABLE IF NOT EXISTS wishlist_yield_grid (
     user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    cost_basis TEXT    NOT NULL DEFAULT 'average',
+    tiers      TEXT    NOT NULL,
     updated_at TEXT    NOT NULL
 );

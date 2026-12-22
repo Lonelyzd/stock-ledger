@@ -40,5 +40,20 @@ public record StockRequest(
 
         /** 预估每股年度分红（原币种），留空则由近 12 个月实收分红推算 */
         @DecimalMin(value = "0", message = "每股分红不能为负")
-        BigDecimal dps) {
+        BigDecimal dps,
+
+        /** 止盈价（原币种），留空表示不提示 */
+        @DecimalMin(value = "0", message = "止盈价不能为负")
+        BigDecimal stopProfitPrice,
+
+        /** 止损价（原币种），留空表示不提示 */
+        @DecimalMin(value = "0", message = "止损价不能为负")
+        BigDecimal stopLossPrice) {
+
+    /** 兼容旧调用（测试） */
+    public StockRequest(String code, String name, String market, String currency,
+                        BigDecimal currentPrice, String priceDate, String note,
+                        List<String> tags, String group, BigDecimal dps) {
+        this(code, name, market, currency, currentPrice, priceDate, note, tags, group, dps, null, null);
+    }
 }

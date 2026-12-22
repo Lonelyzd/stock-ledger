@@ -246,6 +246,21 @@ public class PortfolioService {
         BigDecimal netInvest = buyCash.subtract(sellCash);
         BigDecimal dividendPayback = paybackRatio(netInvest, dividendNet);
 
+        /* 止盈止损：只做持仓提示，不影响盈亏核算；现价为 0（缺失）时不计算距离 */
+        BigDecimal currentPrice = normalizePrice(stock.currentPrice());
+        BigDecimal stopProfit = normalizeStopPrice(stock.stopProfitPrice());
+        BigDecimal stopLoss = normalizeStopPrice(stock.stopLossPrice());
+        boolean open = qty.signum() > 0;
+        boolean priceValid = open && currentPrice != null && currentPrice.signum() > 0;
+        BigDecimal stopProfitDistance = priceValid && stopProfit != null
+                ? stopProfit.subtract(currentPrice).divide(currentPrice, 6, RoundingMode.HALF_UP)
+                : null;
+        BigDecimal stopLossDistance = priceValid && stopLoss != null
+                ? stopLoss.subtract(currentPrice).divide(currentPrice, 6, RoundingMode.HALF_UP)
+                : null;
+        boolean stopProfitHit = priceValid && stopProfit != null && currentPrice.compareTo(stopProfit) >= 0;
+        boolean stopLossHit = priceValid && stopLoss != null && currentPrice.compareTo(stopLoss) <= 0;
+
         return new StockMetrics(
                 stock.id(),
                 stock.code(),
@@ -253,7 +268,7 @@ public class PortfolioService {
                 stock.market(),
                 stock.currency(),
                 splitTags(stock.tags()),
-                normalizePrice(stock.currentPrice()),
+                currentPrice,
                 stock.priceDate(),
                 qty.longValue(),
                 qty.signum() > 0 ? cost.divide(qty, 4, RoundingMode.HALF_UP) : null,
@@ -275,11 +290,17 @@ public class PortfolioService {
                 money(netInvest),
                 dividendPayback,
                 returnRate,
-                qty.signum() > 0,
+                open,
                 trades.size(),
                 dividends.size(),
                 blankToNull(stock.group()),
-                normalizeDps(stock.dps()));
+                normalizeDps(stock.dps()),
+                stopProfit,
+                stopLoss,
+                stopProfitDistance,
+                stopLossDistance,
+                stopProfitHit,
+                stopLossHit);
     }
 
     /**
@@ -395,7 +416,8 @@ public class PortfolioService {
 
         return repo.insertStock(userId, code, name, market, currency, price, priceDate,
                 blankToNull(req.note()), joinTags(req.tags()), normalizeGroup(req.group()),
-                normalizeDps(req.dps()), now());
+                normalizeDps(req.dps()), now(),
+                normalizeStopPrice(req.stopProfitPrice()), normalizeStopPrice(req.stopLossPrice()));
     }
 
     @Transactional
@@ -424,8 +446,19 @@ public class PortfolioService {
 
         int updated = repo.updateStock(userId, id, code, name, market, currency, price, priceDate,
                 blankToNull(req.note()), joinTags(req.tags()), normalizeGroup(req.group()),
-                normalizeDps(req.dps()));
+                normalizeDps(req.dps()),
+                normalizeStopPrice(req.stopProfitPrice()), normalizeStopPrice(req.stopLossPrice()));
         if (updated == 0) {
+            throw new ApiException(404, "股票不存在");
+        }
+    }
+
+    /** 持仓列表里快速改止盈止损价，不动其它字段；传 null 表示清除 */
+    @Transactional
+    public void updateStockTargets(long userId, long id, BigDecimal stopProfitPrice, BigDecimal stopLossPrice) {
+        requireStock(userId, id);
+        if (repo.updateStockTargets(userId, id,
+                normalizeStopPrice(stopProfitPrice), normalizeStopPrice(stopLossPrice)) == 0) {
             throw new ApiException(404, "股票不存在");
         }
     }
@@ -663,7 +696,8 @@ public class PortfolioService {
         List<ImportPayload.StockRow> stocks = repo.findAllStocks(userId).stream()
                 .map(s -> new ImportPayload.StockRow(s.id(), s.code(), s.name(), s.market(),
                         s.currency(), s.currentPrice(), s.priceDate(), s.note(), splitTags(s.tags()),
-                        blankToNull(s.group()), s.dps()))
+                        blankToNull(s.group()), s.dps(),
+                        s.stopProfitPrice(), s.stopLossPrice()))
                 .toList();
         List<ImportPayload.TradeRow> trades = repo.findAllTrades(userId).stream()
                 .map(t -> new ImportPayload.TradeRow(t.stockId(), t.tradeDate(), t.side(), t.price(),
@@ -702,7 +736,8 @@ public class PortfolioService {
                     long newId = repo.insertStock(userId, row.code().trim(), row.name().trim(), market,
                             currency, row.currentPrice(), blankToNull(row.priceDate()),
                             blankToNull(row.note()), joinTags(row.tags()),
-                            normalizeGroup(row.group()), normalizeDps(row.dps()), now());
+                            normalizeGroup(row.group()), normalizeDps(row.dps()), now(),
+                            normalizeStopPrice(row.stopProfitPrice()), normalizeStopPrice(row.stopLossPrice()));
                     if (row.id() != null) {
                         idMap.put(row.id(), newId);
                     }
@@ -821,6 +856,20 @@ public class PortfolioService {
             throw new ApiException(400, "每股分红不能为负");
         }
         return raw.stripTrailingZeros().scale() < 0 ? raw.setScale(0) : raw;
+    }
+
+    /** 止盈 / 止损价：负数拒绝，0 视为未设置（清除） */
+    private static BigDecimal normalizeStopPrice(BigDecimal raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw.signum() < 0) {
+            throw new ApiException(400, "止盈止损价不能为负");
+        }
+        if (raw.signum() == 0) {
+            return null;
+        }
+        return normalizePrice(raw);
     }
 
     private static String normalizeTag(String raw) {

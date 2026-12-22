@@ -59,11 +59,31 @@ public class SchemaMigration implements ApplicationRunner {
                 }
                 log.info("数据库升级完成：stocks 表已加入 dps 列（预估每股年度分红）");
             }
+            // 心选完善版新增列：旧库的 wishlist 表缺这些列，按幂等等级逐列 ALTER 补齐
+            if (hasTable(conn, "wishlist")) {
+                addColumn(conn, "wishlist", "grp", "TEXT");
+                addColumn(conn, "wishlist", "dps", "REAL");
+                addColumn(conn, "wishlist", "target_mode", "TEXT NOT NULL DEFAULT 'price'");
+                addColumn(conn, "wishlist", "target_buy_price", "REAL");
+                addColumn(conn, "wishlist", "target_sell_price", "REAL");
+                addColumn(conn, "wishlist", "target_buy_yield", "REAL");
+                addColumn(conn, "wishlist", "target_sell_yield", "REAL");
+                addColumn(conn, "wishlist", "yield_grid", "TEXT");
+                // 建仓规划整块 JSON（含分批与执行状态），旧库补列即可
+                addColumn(conn, "wishlist", "build_plan", "TEXT");
+            }
             // 费率按市场拆分：旧库 user_settings 以 user_id 为主键，一个用户只能存一套费率，
             // 无法容纳多个市场，必须重建表。旧数据统一归入默认市场「A股」。
             if (hasTable(conn, "user_settings") && !hasColumn(conn, "user_settings", "market")) {
                 rebuildUserSettingsTable(conn);
                 log.info("数据库升级完成：user_settings 表已加入 market 列，唯一约束改为 (user_id, market)，旧数据归入 A股");
+            }
+            // 持有模块完善版新增列：止盈价 / 止损价只做提示，可空；旧库幂等 ALTER 补齐
+            addColumn(conn, "stocks", "stop_profit_price", "REAL");
+            addColumn(conn, "stocks", "stop_loss_price", "REAL");
+            // 年度收息目标（人民币，可空）存用户偏好；user_prefs 未必存在时跳过
+            if (hasTable(conn, "user_prefs")) {
+                addColumn(conn, "user_prefs", "annual_dividend_target", "REAL");
             }
         } catch (SQLException ex) {
             log.error("数据库升级失败，请备份 data 目录后手动处理", ex);
@@ -169,5 +189,16 @@ public class SchemaMigration implements ApplicationRunner {
             }
         }
         return false;
+    }
+
+    /** 幂等加列：列不存在才 ALTER，旧库升级与全新库均可安全执行。 */
+    private void addColumn(Connection conn, String table, String column, String definition) throws SQLException {
+        if (hasColumn(conn, table, column)) {
+            return;
+        }
+        try (Statement st = conn.createStatement()) {
+            st.execute("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition);
+        }
+        log.info("数据库升级完成：{} 表已加入 {} 列", table, column);
     }
 }

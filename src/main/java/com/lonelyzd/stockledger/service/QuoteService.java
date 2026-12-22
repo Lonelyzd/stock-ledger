@@ -37,6 +37,8 @@ public class QuoteService {
     private static final Logger log = LoggerFactory.getLogger(QuoteService.class);
 
     private static final String TENCENT_ENDPOINT = "https://qt.gtimg.cn/q=";
+    private static final String TENCENT_KLINE_ENDPOINT =
+            "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=";
     private static final String EM_ENDPOINT = "https://push2.eastmoney.com/api/qt/ulist.np/get";
     private static final String EM_FIELDS = "f12,f13,f14,f2,f18";
     private static final Charset GBK = Charset.forName("GBK");
@@ -48,6 +50,16 @@ public class QuoteService {
     private static final int BATCH_SIZE = 50;
     /** 东方财富兜底最多尝试的品种数，避免网络不通时长时间阻塞。 */
     private static final int FALLBACK_LIMIT = 20;
+
+    private static final Duration KLINE_TIMEOUT = Duration.ofSeconds(3);
+    private static final long KLINE_TTL_MILLIS = Duration.ofMinutes(10).toMillis();
+    private static final long KLINE_EMPTY_TTL_MILLIS = Duration.ofSeconds(60).toMillis();
+    private static final int KLINE_CACHE_MAX = 300;
+    /** 估值水位用近 250 个交易日；历史日 K 最多取 800 根（腾讯上限，约覆盖 3 年）。 */
+    private static final int KLINE_BARS_VALUATION = 250;
+    private static final int KLINE_BARS_MAX = 800;
+    /** 相邻两根日 K 间隔超过该天数视为数据断层，丢掉断层之前的历史，避免拼出失真的长序列。 */
+    private static final long KLINE_MAX_GAP_DAYS = 45;
 
     private final ObjectMapper json;
     private final HttpClient http = HttpClient.newBuilder()
@@ -62,6 +74,22 @@ public class QuoteService {
                     return size() > CACHE_MAX_ENTRIES;
                 }
             });
+
+    /** 日 K 线缓存：估值水位不需要实时，缓存 10 分钟（失败结果 60 秒）。 */
+    private final Map<String, KlineEntry> klineCache = Collections.synchronizedMap(
+            new LinkedHashMap<>(32, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, KlineEntry> eldest) {
+                    return size() > KLINE_CACHE_MAX;
+                }
+            });
+
+    /** 单根日 K：日期（YYYY-MM-DD）+ 收盘价（A 股 / 场内基金为前复权，港股为不复权原始价）。 */
+    public record DailyBar(String date, BigDecimal close) {
+    }
+
+    private record KlineEntry(List<DailyBar> bars, long expireAt) {
+    }
 
     public QuoteService(ObjectMapper json) {
         this.json = json;
@@ -149,6 +177,127 @@ public class QuoteService {
             }
         }
         return result;
+    }
+
+    // ---------------- 腾讯日 K 线（估值水位） ----------------
+
+    /**
+     * 取近 250 个交易日收盘价（按日期升序）。取不到、解析失败或样本异常时返回空列表，不抛错。
+     * 用于心选的「估值水位」：当前价处于近一年区间中的位置。
+     */
+    public List<BigDecimal> dailyCloses(String code, String market) {
+        return dailyBars(code, market, KLINE_BARS_VALUATION).stream().map(DailyBar::close).toList();
+    }
+
+    /**
+     * 取近 {@code bars} 根日 K（含日期与收盘价，按日期升序），默认 250 根、最多 800 根。
+     * 心选估值水位等场景可取指定根数；缓存键按 key + 根数区分，取不到时返回空列表不抛错。
+     */
+    public List<DailyBar> dailyBars(String code, String market, int bars) {
+        return dailyBarsInternal(code, market, bars);
+    }
+
+    /** 兼容 250 根估值水位口径的重载（默认根数）。 */
+    public List<DailyBar> dailyBars(String code, String market) {
+        return dailyBarsInternal(code, market, KLINE_BARS_VALUATION);
+    }
+
+    private List<DailyBar> dailyBarsInternal(String code, String market, int bars) {
+        String key = tencentCode(code, market);
+        if (key == null) {
+            return List.of();
+        }
+        int want = Math.max(1, Math.min(bars, KLINE_BARS_MAX));
+        String cacheKey = key + ":" + want;
+        KlineEntry cached = klineCache.get(cacheKey);
+        long now = System.currentTimeMillis();
+        if (cached != null && cached.expireAt() > now) {
+            return cached.bars();
+        }
+        List<DailyBar> result = tencentKline(key, want);
+        long ttl = result.isEmpty() ? KLINE_EMPTY_TTL_MILLIS : KLINE_TTL_MILLIS;
+        klineCache.put(cacheKey, new KlineEntry(result, now + ttl));
+        return result;
+    }
+
+    private List<DailyBar> tencentKline(String key, int bars) {
+        String url = TENCENT_KLINE_ENDPOINT + key + ",day,,," + bars + ",qfq";
+        try {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(KLINE_TIMEOUT)
+                    .header("User-Agent", "Mozilla/5.0 stock-ledger")
+                    .header("Referer", "https://gu.qq.com/")
+                    .GET()
+                    .build();
+            HttpResponse<String> response = http.send(request,
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() != 200) {
+                log.debug("腾讯日 K 返回 HTTP {}，跳过", response.statusCode());
+                return List.of();
+            }
+            return parseTencentKline(response.body(), key);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return List.of();
+        } catch (Exception e) {
+            log.debug("腾讯日 K 获取失败，跳过：{}", e.toString());
+            return List.of();
+        }
+    }
+
+    /**
+     * 解析腾讯日 K：{@code data.{key}.qfqday}（A 股前复权）优先，其次 {@code day}（港股 / 美股）。
+     * 每行形如 [date, open, close, high, low, volume]，索引 2 为收盘价。
+     *
+     * <p>美股隔夜行情在腾讯源里会返回历史上的一条刻度和最近一天，中间数以年计地断层；
+     * 这里把间隔超过 {@value #KLINE_MAX_GAP_DAYS} 天的旧数据整体丢弃，只保留最近一段连续的日 K，
+     * 避免把断层两端的日期拼成一条假的长序列。
+     */
+    private List<DailyBar> parseTencentKline(String body, String key) {
+        JsonNode root;
+        try {
+            root = json.readTree(body);
+        } catch (Exception e) {
+            return List.of();
+        }
+        JsonNode node = root.path("data").path(key);
+        if (!node.isObject()) {
+            return List.of();
+        }
+        JsonNode rows = node.path("qfqday");
+        if (!rows.isArray()) {
+            rows = node.path("day");
+        }
+        if (!rows.isArray()) {
+            return List.of();
+        }
+        Map<String, BigDecimal> byDate = new java.util.TreeMap<>();
+        for (JsonNode row : rows) {
+            if (!row.isArray() || row.size() < 3) {
+                continue;
+            }
+            String date = row.get(0).asText("").trim();
+            BigDecimal close = decimal(row.get(2));
+            if (!date.matches("\\d{4}-\\d{2}-\\d{2}") || close == null || close.signum() <= 0) {
+                continue;
+            }
+            byDate.put(date, close);
+        }
+        if (byDate.isEmpty()) {
+            return List.of();
+        }
+        List<DailyBar> out = new ArrayList<>(byDate.size());
+        java.time.LocalDate prev = null;
+        for (Map.Entry<String, BigDecimal> e : byDate.entrySet()) {
+            java.time.LocalDate cur = java.time.LocalDate.parse(e.getKey());
+            if (prev != null && java.time.temporal.ChronoUnit.DAYS.between(prev, cur) > KLINE_MAX_GAP_DAYS) {
+                /* 出现长断层：之前的数据都作废，只保留断层之后那一段 */
+                out.clear();
+            }
+            out.add(new DailyBar(e.getKey(), e.getValue()));
+            prev = cur;
+        }
+        return List.copyOf(out);
     }
 
     // ---------------- 腾讯行情 ----------------

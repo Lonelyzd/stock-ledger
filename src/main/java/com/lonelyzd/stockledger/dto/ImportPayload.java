@@ -22,7 +22,9 @@ public record ImportPayload(
             String note,
             List<String> tags,
             String group,
-            BigDecimal dps) {
+            BigDecimal dps,
+            BigDecimal stopProfitPrice,
+            BigDecimal stopLossPrice) {
     }
 
     public record TradeRow(

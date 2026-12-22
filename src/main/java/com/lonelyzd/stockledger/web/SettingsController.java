@@ -2,6 +2,7 @@ package com.lonelyzd.stockledger.web;
 
 import com.lonelyzd.stockledger.domain.CostBasis;
 import com.lonelyzd.stockledger.domain.UserSettings;
+import com.lonelyzd.stockledger.dto.AnnualDividendTargetRequest;
 import com.lonelyzd.stockledger.dto.CostBasisRequest;
 import com.lonelyzd.stockledger.dto.SettingsRequest;
 import com.lonelyzd.stockledger.repo.UserPrefsRepository;
@@ -15,6 +16,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -53,6 +56,7 @@ public class SettingsController {
         body.put("markets", new ArrayList<>(all.keySet()));
         body.put("settings", settings);
         body.put("costBasis", userPrefs.costBasis(userId).code());
+        body.put("annualDividendTarget", userPrefs.annualDividendTarget(userId));
         return body;
     }
 
@@ -72,6 +76,23 @@ public class SettingsController {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("costBasis", basis.code());
         body.put("costBasisLabel", basis.label());
+        return body;
+    }
+
+    /** 年度收息目标（人民币）：传 null 表示清除目标；返回保存后的目标值。 */
+    @PutMapping("/annual-dividend-target")
+    public Map<String, Object> saveAnnualDividendTarget(@RequestAttribute("userId") long userId,
+                                                        @Valid @RequestBody AnnualDividendTargetRequest request) {
+        BigDecimal target = request.annualDividendTarget();
+        if (target != null) {
+            if (target.signum() < 0) {
+                throw new com.lonelyzd.stockledger.common.ApiException(400, "年度收息目标不能为负");
+            }
+            target = target.signum() == 0 ? null : target.setScale(2, RoundingMode.HALF_UP);
+        }
+        userPrefs.saveAnnualDividendTarget(userId, target, LocalDateTime.now().format(TIMESTAMP));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("annualDividendTarget", target);
         return body;
     }
 

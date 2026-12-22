@@ -21,7 +21,8 @@ import java.util.Optional;
 public class PortfolioRepository {
 
     private static final String STOCK_COLUMNS =
-            "id, code, name, market, currency, current_price, price_date, note, tags, grp, dps, created_at";
+            "id, code, name, market, currency, current_price, price_date, note, tags, grp, dps, "
+                    + "created_at, stop_profit_price, stop_loss_price";
     private static final String TRADE_COLUMNS =
             "t.id, t.stock_id, t.trade_date, t.side, t.price, t.quantity, t.commission, "
                     + "t.stamp_tax, t.other_fee, t.note, t.created_at";
@@ -56,7 +57,9 @@ public class PortfolioRepository {
             rs.getString("tags"),
             rs.getString("grp"),
             decimal(rs, "dps"),
-            rs.getString("created_at"));
+            rs.getString("created_at"),
+            decimal(rs, "stop_profit_price"),
+            decimal(rs, "stop_loss_price"));
 
     private static final RowMapper<Trade> TRADE_MAPPER = (rs, rowNum) -> new Trade(
             rs.getLong("id"),
@@ -102,17 +105,28 @@ public class PortfolioRepository {
         return list.stream().findFirst();
     }
 
+    /** 兼容旧调用（测试）：不写止盈止损价 */
     public long insertStock(long userId, String code, String name, String market, String currency,
                             BigDecimal currentPrice, String priceDate, String note, String tags,
                             String group, BigDecimal dps, String createdAt) {
+        return insertStock(userId, code, name, market, currency, currentPrice, priceDate, note, tags,
+                group, dps, createdAt, null, null);
+    }
+
+    public long insertStock(long userId, String code, String name, String market, String currency,
+                            BigDecimal currentPrice, String priceDate, String note, String tags,
+                            String group, BigDecimal dps, String createdAt,
+                            BigDecimal stopProfitPrice, BigDecimal stopLossPrice) {
         Long id = jdbc.queryForObject(
                 "INSERT INTO stocks (user_id, code, name, market, currency, current_price, price_date, "
-                        + "note, tags, grp, dps, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                        + "note, tags, grp, dps, created_at, stop_profit_price, stop_loss_price) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
                 Long.class, userId, code, name, market, currency, currentPrice, priceDate, note, tags,
-                group, dps, createdAt);
+                group, dps, createdAt, stopProfitPrice, stopLossPrice);
         return id == null ? 0L : id;
     }
 
+    /** 兼容旧调用：不改动止盈止损价 */
     public int updateStock(long userId, long id, String code, String name, String market, String currency,
                            BigDecimal currentPrice, String priceDate, String note, String tags,
                            String group, BigDecimal dps) {
@@ -121,6 +135,25 @@ public class PortfolioRepository {
                         + "current_price = ?, price_date = ?, note = ?, tags = ?, grp = ?, dps = ? "
                         + "WHERE id = ? AND user_id = ?",
                 code, name, market, currency, currentPrice, priceDate, note, tags, group, dps, id, userId);
+    }
+
+    public int updateStock(long userId, long id, String code, String name, String market, String currency,
+                           BigDecimal currentPrice, String priceDate, String note, String tags,
+                           String group, BigDecimal dps,
+                           BigDecimal stopProfitPrice, BigDecimal stopLossPrice) {
+        return jdbc.update(
+                "UPDATE stocks SET code = ?, name = ?, market = ?, currency = ?, "
+                        + "current_price = ?, price_date = ?, note = ?, tags = ?, grp = ?, dps = ?, "
+                        + "stop_profit_price = ?, stop_loss_price = ? "
+                        + "WHERE id = ? AND user_id = ?",
+                code, name, market, currency, currentPrice, priceDate, note, tags, group, dps,
+                stopProfitPrice, stopLossPrice, id, userId);
+    }
+
+    /** 只改止盈止损价，供持仓列表的快捷设置使用 */
+    public int updateStockTargets(long userId, long id, BigDecimal stopProfitPrice, BigDecimal stopLossPrice) {
+        return jdbc.update("UPDATE stocks SET stop_profit_price = ?, stop_loss_price = ? "
+                + "WHERE id = ? AND user_id = ?", stopProfitPrice, stopLossPrice, id, userId);
     }
 
     /** 只改分组，供持仓列表的快速归类使用 */
