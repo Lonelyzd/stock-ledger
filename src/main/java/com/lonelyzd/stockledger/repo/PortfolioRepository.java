@@ -22,7 +22,7 @@ public class PortfolioRepository {
 
     private static final String STOCK_COLUMNS =
             "id, code, name, market, currency, current_price, price_date, note, tags, grp, dps, "
-                    + "created_at, stop_profit_price, stop_loss_price";
+                    + "created_at, stop_profit_price, stop_loss_price, stop_profit_ratio, stop_loss_ratio";
     private static final String TRADE_COLUMNS =
             "t.id, t.stock_id, t.trade_date, t.side, t.price, t.quantity, t.commission, "
                     + "t.stamp_tax, t.other_fee, t.note, t.created_at";
@@ -59,7 +59,9 @@ public class PortfolioRepository {
             decimal(rs, "dps"),
             rs.getString("created_at"),
             decimal(rs, "stop_profit_price"),
-            decimal(rs, "stop_loss_price"));
+            decimal(rs, "stop_loss_price"),
+            decimal(rs, "stop_profit_ratio"),
+            decimal(rs, "stop_loss_ratio"));
 
     private static final RowMapper<Trade> TRADE_MAPPER = (rs, rowNum) -> new Trade(
             rs.getLong("id"),
@@ -117,12 +119,22 @@ public class PortfolioRepository {
                             BigDecimal currentPrice, String priceDate, String note, String tags,
                             String group, BigDecimal dps, String createdAt,
                             BigDecimal stopProfitPrice, BigDecimal stopLossPrice) {
+        return insertStock(userId, code, name, market, currency, currentPrice, priceDate, note, tags,
+                group, dps, createdAt, stopProfitPrice, stopLossPrice, null, null);
+    }
+
+    public long insertStock(long userId, String code, String name, String market, String currency,
+                            BigDecimal currentPrice, String priceDate, String note, String tags,
+                            String group, BigDecimal dps, String createdAt,
+                            BigDecimal stopProfitPrice, BigDecimal stopLossPrice,
+                            BigDecimal stopProfitRatio, BigDecimal stopLossRatio) {
         Long id = jdbc.queryForObject(
                 "INSERT INTO stocks (user_id, code, name, market, currency, current_price, price_date, "
-                        + "note, tags, grp, dps, created_at, stop_profit_price, stop_loss_price) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                        + "note, tags, grp, dps, created_at, stop_profit_price, stop_loss_price, "
+                        + "stop_profit_ratio, stop_loss_ratio) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
                 Long.class, userId, code, name, market, currency, currentPrice, priceDate, note, tags,
-                group, dps, createdAt, stopProfitPrice, stopLossPrice);
+                group, dps, createdAt, stopProfitPrice, stopLossPrice, stopProfitRatio, stopLossRatio);
         return id == null ? 0L : id;
     }
 
@@ -141,19 +153,37 @@ public class PortfolioRepository {
                            BigDecimal currentPrice, String priceDate, String note, String tags,
                            String group, BigDecimal dps,
                            BigDecimal stopProfitPrice, BigDecimal stopLossPrice) {
+        return updateStock(userId, id, code, name, market, currency, currentPrice, priceDate, note, tags,
+                group, dps, stopProfitPrice, stopLossPrice, null, null);
+    }
+
+    public int updateStock(long userId, long id, String code, String name, String market, String currency,
+                           BigDecimal currentPrice, String priceDate, String note, String tags,
+                           String group, BigDecimal dps,
+                           BigDecimal stopProfitPrice, BigDecimal stopLossPrice,
+                           BigDecimal stopProfitRatio, BigDecimal stopLossRatio) {
         return jdbc.update(
                 "UPDATE stocks SET code = ?, name = ?, market = ?, currency = ?, "
                         + "current_price = ?, price_date = ?, note = ?, tags = ?, grp = ?, dps = ?, "
-                        + "stop_profit_price = ?, stop_loss_price = ? "
+                        + "stop_profit_price = ?, stop_loss_price = ?, "
+                        + "stop_profit_ratio = ?, stop_loss_ratio = ? "
                         + "WHERE id = ? AND user_id = ?",
                 code, name, market, currency, currentPrice, priceDate, note, tags, group, dps,
-                stopProfitPrice, stopLossPrice, id, userId);
+                stopProfitPrice, stopLossPrice, stopProfitRatio, stopLossRatio, id, userId);
     }
 
-    /** 只改止盈止损价，供持仓列表的快捷设置使用 */
+    /** 只改止盈止损价，供持仓列表的快捷设置使用（兼容旧调用：只改固定价） */
     public int updateStockTargets(long userId, long id, BigDecimal stopProfitPrice, BigDecimal stopLossPrice) {
-        return jdbc.update("UPDATE stocks SET stop_profit_price = ?, stop_loss_price = ? "
-                + "WHERE id = ? AND user_id = ?", stopProfitPrice, stopLossPrice, id, userId);
+        return updateStockTargets(userId, id, stopProfitPrice, stopLossPrice, null, null);
+    }
+
+    /** 只改止盈止损配置（固定价与比例各侧互斥，未用的那项传 null） */
+    public int updateStockTargets(long userId, long id, BigDecimal stopProfitPrice, BigDecimal stopLossPrice,
+                                  BigDecimal stopProfitRatio, BigDecimal stopLossRatio) {
+        return jdbc.update("UPDATE stocks SET stop_profit_price = ?, stop_loss_price = ?, "
+                + "stop_profit_ratio = ?, stop_loss_ratio = ? "
+                + "WHERE id = ? AND user_id = ?",
+                stopProfitPrice, stopLossPrice, stopProfitRatio, stopLossRatio, id, userId);
     }
 
     /** 只改分组，供持仓列表的快速归类使用 */

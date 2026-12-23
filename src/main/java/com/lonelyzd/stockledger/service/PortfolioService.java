@@ -31,6 +31,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -163,9 +164,15 @@ public class PortfolioService {
 
         BigDecimal qty = ZERO;
         BigDecimal cost = ZERO;
+        /* 分红摊薄口径的累计成本：与概览选择的成本口径偏好无关，固定按「买入支出含费 − 卖出净收入 − 分红净额」滚动 */
+        BigDecimal ddCost = ZERO;
         BigDecimal realized = ZERO;
         BigDecimal buyCash = ZERO;
         BigDecimal sellCash = ZERO;
+        long sellQty = 0;
+        BigDecimal sellGross = ZERO;
+        String firstBuyDate = null;
+        String closedDate = null;
         BigDecimal feeTotal = ZERO;
         BigDecimal commissionTotal = ZERO;
         BigDecimal stampTaxTotal = ZERO;
@@ -183,10 +190,19 @@ public class PortfolioService {
             if (SIDE_BUY.equals(trade.side())) {
                 buyCash = buyCash.add(gross).add(fee);
                 cost = cost.add(gross).add(fee);
+                ddCost = ddCost.add(gross).add(fee);
                 qty = qty.add(tradeQty);
+                String tradeDay = blankToNull(trade.tradeDate());
+                if (tradeDay != null && (firstBuyDate == null || tradeDay.compareTo(firstBuyDate) < 0)) {
+                    firstBuyDate = tradeDay;
+                }
+                closedDate = null;
             } else {
                 BigDecimal sellNet = gross.subtract(fee);
                 sellCash = sellCash.add(sellNet);
+                sellQty += trade.quantity();
+                sellGross = sellGross.add(gross);
+                ddCost = ddCost.subtract(sellNet);
                 if (basis.diluted()) {
                     /* 摊薄口径：卖出视为成本回收，不产生已实现盈亏 */
                     cost = cost.subtract(sellNet);
@@ -201,6 +217,12 @@ public class PortfolioService {
                 qty = qty.subtract(tradeQty);
                 if (qty.signum() <= 0) {
                     qty = ZERO;
+                    ddCost = ZERO;
+                    /* 本轮卖出把持仓卖到 0（或超出）：记为清仓日期，供「已清仓」列表展示持有天数 */
+                    String tradeDay = blankToNull(trade.tradeDate());
+                    if (tradeDay != null) {
+                        closedDate = tradeDay;
+                    }
                     if (basis.diluted() && cost.signum() != 0) {
                         /* 清仓后成本无处摊，剩余负成本即本轮实际盈利，转入已实现盈亏 */
                         realized = realized.add(cost.negate());
@@ -246,11 +268,19 @@ public class PortfolioService {
         BigDecimal netInvest = buyCash.subtract(sellCash);
         BigDecimal dividendPayback = paybackRatio(netInvest, dividendNet);
 
-        /* 止盈止损：只做持仓提示，不影响盈亏核算；现价为 0（缺失）时不计算距离 */
+        /* 止盈止损：只做持仓提示，不影响盈亏核算；现价为 0（缺失）时不计算距离。
+         * 每侧两种方式二选一：固定金额，或按「分红摊薄每股成本 × 比例」换算生效目标价。 */
         BigDecimal currentPrice = normalizePrice(stock.currentPrice());
-        BigDecimal stopProfit = normalizeStopPrice(stock.stopProfitPrice());
-        BigDecimal stopLoss = normalizeStopPrice(stock.stopLossPrice());
+        BigDecimal stopProfitRatio = storedStopRatio(stock.stopProfitRatio());
+        BigDecimal stopLossRatio = storedStopRatio(stock.stopLossRatio());
         boolean open = qty.signum() > 0;
+        /* 分红摊薄每股成本 = (累计买入支出含费 − 累计卖出净收入 − 累计分红净额) ÷ 持股数，与成本口径偏好无关 */
+        BigDecimal dilutedDividendCost = open
+                ? ddCost.subtract(dividendNet).divide(qty, 4, RoundingMode.HALF_UP)
+                : null;
+        BigDecimal stopProfit = resolveStopTarget(stopProfitRatio, dilutedDividendCost, stock.stopProfitPrice());
+        BigDecimal stopLoss = resolveStopTarget(stopLossRatio, dilutedDividendCost, stock.stopLossPrice());
+
         boolean priceValid = open && currentPrice != null && currentPrice.signum() > 0;
         BigDecimal stopProfitDistance = priceValid && stopProfit != null
                 ? stopProfit.subtract(currentPrice).divide(currentPrice, 6, RoundingMode.HALF_UP)
@@ -260,6 +290,13 @@ public class PortfolioService {
                 : null;
         boolean stopProfitHit = priceValid && stopProfit != null && currentPrice.compareTo(stopProfit) >= 0;
         boolean stopLossHit = priceValid && stopLoss != null && currentPrice.compareTo(stopLoss) <= 0;
+
+        /* 已清仓专属指标：清仓日期、持有天数（清仓日 − 首次买入日），以及累计卖出均价 */
+        String closedDay = open ? null : closedDate;
+        Integer holdingDays = closedDay == null || firstBuyDate == null ? null : daysBetween(firstBuyDate, closedDay);
+        BigDecimal avgSellPrice = sellQty > 0
+                ? sellGross.divide(BigDecimal.valueOf(sellQty), 4, RoundingMode.HALF_UP)
+                : null;
 
         return new StockMetrics(
                 stock.id(),
@@ -300,7 +337,23 @@ public class PortfolioService {
                 stopProfitDistance,
                 stopLossDistance,
                 stopProfitHit,
-                stopLossHit);
+                stopLossHit,
+                firstBuyDate,
+                closedDay,
+                holdingDays,
+                avgSellPrice,
+                stopProfitRatio,
+                stopLossRatio,
+                dilutedDividendCost);
+    }
+
+    /** 两个 YYYY-MM-DD 日期之间相差的自然日数；解析失败返回 null */
+    private static Integer daysBetween(String from, String to) {
+        try {
+            return (int) ChronoUnit.DAYS.between(LocalDate.parse(from.trim()), LocalDate.parse(to.trim()));
+        } catch (DateTimeParseException ex) {
+            return null;
+        }
     }
 
     /**
@@ -414,10 +467,13 @@ public class PortfolioService {
         }
         checkDate(priceDate, "价格日期", false);
 
+        StopTarget profitTarget = normalizeStopTarget(req.stopProfitPrice(), req.stopProfitRatio(), "止盈");
+        StopTarget lossTarget = normalizeStopTarget(req.stopLossPrice(), req.stopLossRatio(), "止损");
         return repo.insertStock(userId, code, name, market, currency, price, priceDate,
                 blankToNull(req.note()), joinTags(req.tags()), normalizeGroup(req.group()),
                 normalizeDps(req.dps()), now(),
-                normalizeStopPrice(req.stopProfitPrice()), normalizeStopPrice(req.stopLossPrice()));
+                profitTarget.fixedPrice(), lossTarget.fixedPrice(),
+                profitTarget.ratio(), lossTarget.ratio());
     }
 
     @Transactional
@@ -444,21 +500,34 @@ public class PortfolioService {
         }
         checkDate(priceDate, "价格日期", false);
 
+        StopTarget profitTarget = normalizeStopTarget(req.stopProfitPrice(), req.stopProfitRatio(), "止盈");
+        StopTarget lossTarget = normalizeStopTarget(req.stopLossPrice(), req.stopLossRatio(), "止损");
         int updated = repo.updateStock(userId, id, code, name, market, currency, price, priceDate,
                 blankToNull(req.note()), joinTags(req.tags()), normalizeGroup(req.group()),
                 normalizeDps(req.dps()),
-                normalizeStopPrice(req.stopProfitPrice()), normalizeStopPrice(req.stopLossPrice()));
+                profitTarget.fixedPrice(), lossTarget.fixedPrice(),
+                profitTarget.ratio(), lossTarget.ratio());
         if (updated == 0) {
             throw new ApiException(404, "股票不存在");
         }
     }
 
-    /** 持仓列表里快速改止盈止损价，不动其它字段；传 null 表示清除 */
+    /** 持仓列表里快速改止盈止损配置，不动其它字段；传 null 或 0 表示清除对应侧 */
     @Transactional
     public void updateStockTargets(long userId, long id, BigDecimal stopProfitPrice, BigDecimal stopLossPrice) {
+        updateStockTargets(userId, id, stopProfitPrice, stopLossPrice, null, null);
+    }
+
+    /** 持仓列表里快速改止盈止损配置（固定金额与成本比例二选一），不动其它字段 */
+    @Transactional
+    public void updateStockTargets(long userId, long id, BigDecimal stopProfitPrice, BigDecimal stopLossPrice,
+                                   BigDecimal stopProfitRatio, BigDecimal stopLossRatio) {
         requireStock(userId, id);
+        StopTarget profitTarget = normalizeStopTarget(stopProfitPrice, stopProfitRatio, "止盈");
+        StopTarget lossTarget = normalizeStopTarget(stopLossPrice, stopLossRatio, "止损");
         if (repo.updateStockTargets(userId, id,
-                normalizeStopPrice(stopProfitPrice), normalizeStopPrice(stopLossPrice)) == 0) {
+                profitTarget.fixedPrice(), lossTarget.fixedPrice(),
+                profitTarget.ratio(), lossTarget.ratio()) == 0) {
             throw new ApiException(404, "股票不存在");
         }
     }
@@ -697,7 +766,8 @@ public class PortfolioService {
                 .map(s -> new ImportPayload.StockRow(s.id(), s.code(), s.name(), s.market(),
                         s.currency(), s.currentPrice(), s.priceDate(), s.note(), splitTags(s.tags()),
                         blankToNull(s.group()), s.dps(),
-                        s.stopProfitPrice(), s.stopLossPrice()))
+                        s.stopProfitPrice(), s.stopLossPrice(),
+                        s.stopProfitRatio(), s.stopLossRatio()))
                 .toList();
         List<ImportPayload.TradeRow> trades = repo.findAllTrades(userId).stream()
                 .map(t -> new ImportPayload.TradeRow(t.stockId(), t.tradeDate(), t.side(), t.price(),
@@ -727,6 +797,8 @@ public class PortfolioService {
             String market = blankToDefault(row.market(), "A股");
             String currency = blankToDefault(row.currency(), "CNY");
             try {
+                StopTarget profitTarget = normalizeStopTarget(row.stopProfitPrice(), row.stopProfitRatio(), "止盈");
+                StopTarget lossTarget = normalizeStopTarget(row.stopLossPrice(), row.stopLossRatio(), "止损");
                 Optional<Stock> existing = repo.findStockByCodeAndMarket(userId, row.code().trim(), market);
                 if (existing.isPresent()) {
                     if (row.id() != null) {
@@ -737,7 +809,8 @@ public class PortfolioService {
                             currency, row.currentPrice(), blankToNull(row.priceDate()),
                             blankToNull(row.note()), joinTags(row.tags()),
                             normalizeGroup(row.group()), normalizeDps(row.dps()), now(),
-                            normalizeStopPrice(row.stopProfitPrice()), normalizeStopPrice(row.stopLossPrice()));
+                            profitTarget.fixedPrice(), lossTarget.fixedPrice(),
+                            profitTarget.ratio(), lossTarget.ratio());
                     if (row.id() != null) {
                         idMap.put(row.id(), newId);
                     }
@@ -870,6 +943,59 @@ public class PortfolioService {
             return null;
         }
         return normalizePrice(raw);
+    }
+
+    /** 止盈 / 止损比例（按分红摊薄每股成本的倍数）：负数拒绝，0 视为未设置（清除） */
+    private static BigDecimal normalizeStopRatio(BigDecimal raw, String label) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw.signum() < 0) {
+            throw new ApiException(400, label + "不能为负");
+        }
+        if (raw.signum() == 0) {
+            return null;
+        }
+        return normalizePrice(raw);
+    }
+
+    /** 读取已落库的比例（库中只存归一后的正值，这里仍防御性处理 0 / 负数） */
+    private static BigDecimal storedStopRatio(BigDecimal raw) {
+        if (raw == null || raw.signum() <= 0) {
+            return null;
+        }
+        return normalizePrice(raw);
+    }
+
+    /**
+     * 单侧止盈 / 止损的存储形态：固定金额与成本比例二选一。
+     * 传了比例（非空非 0）时以比例为准并清空固定价；否则用固定价；两者都空 / 0 表示清除该侧。
+     */
+    private record StopTarget(BigDecimal fixedPrice, BigDecimal ratio) {
+    }
+
+    private static StopTarget normalizeStopTarget(BigDecimal rawPrice, BigDecimal rawRatio, String label) {
+        BigDecimal ratio = normalizeStopRatio(rawRatio, label + "比例");
+        if (ratio != null) {
+            return new StopTarget(null, ratio);
+        }
+        BigDecimal price = normalizeStopPrice(rawPrice);
+        return new StopTarget(price, null);
+    }
+
+    /**
+     * 单侧生效目标价：比例模式 = 分红摊薄每股成本 × 比例（4 位小数，与行情价同口径）；缺成本时为空。
+     * 固定模式直接取固定价（负数 / 0 视为未设置）。
+     */
+    private static BigDecimal resolveStopTarget(BigDecimal storedRatio, BigDecimal dilutedDividendCost,
+                                               BigDecimal storedPrice) {
+        if (storedRatio != null) {
+            if (dilutedDividendCost == null) {
+                return null;
+            }
+            return normalizePrice(dilutedDividendCost.multiply(storedRatio));
+        }
+        return normalizeStopPrice(storedPrice);
     }
 
     private static String normalizeTag(String raw) {

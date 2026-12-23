@@ -272,7 +272,7 @@ class WishlistServiceTest {
     @Test
     @DisplayName("目标双模式：按目标价直接取价，按目标股息率换算目标价并算距目标还差多少")
     void targetDualModeAndGap() {
-        // 按目标价：现价 40，买入目标 30（已跌破目标价 -10，-25%），卖出目标 50（还差 +10，+25%）
+        // 按目标价：现价 40，买入目标 30（现价高于目标，gap = 30 − 40 = -10，-25%，还差 10）；卖出目标 50（还差 +10，+25%）
         service.create(ALICE, fullReq("600519", "40", null, null,
                 "price", "30", "50", null, null));
         WishlistItemView item = onlyItem(ALICE);
@@ -305,6 +305,24 @@ class WishlistServiceTest {
                 .filter(v -> v.id().equals(noDps)).findFirst().orElseThrow();
         assertNull(third.buyTargetPrice());
         assertNull(third.buyGap());
+
+        // 现价 28 已低于买入目标 30：gap = 30 − 28 = +2（+7.14%），买方向「已到价」
+        long hit = service.create(ALICE, fullReq("601398", "28", null, null,
+                "price", "30", "40", null, null));
+        WishlistItemView hitView = service.list(ALICE).items().stream()
+                .filter(v -> v.id().equals(hit)).findFirst().orElseThrow();
+        assertEquals(0, new BigDecimal("30").compareTo(hitView.buyTargetPrice()));
+        assertEquals(0, new BigDecimal("2").compareTo(hitView.buyGap()));
+        assertEquals(0, new BigDecimal("7.14").compareTo(hitView.buyGapPct()));
+        assertTrue(hitView.buyGap().signum() >= 0);
+        // 现价 30.5 高于目标 30 仅 0.5（gap = -0.5，-1.64%，3% 内）→ 临近买入价（前端按 buyGap < 0 且 buyGapPct >= -3 判定）
+        long near = service.create(ALICE, fullReq("601288", "30.5", null, null,
+                "price", "30", "40", null, null));
+        WishlistItemView nearView = service.list(ALICE).items().stream()
+                .filter(v -> v.id().equals(near)).findFirst().orElseThrow();
+        assertEquals(0, new BigDecimal("-0.5").compareTo(nearView.buyGap()));
+        assertEquals(0, new BigDecimal("-1.64").compareTo(nearView.buyGapPct()));
+        assertTrue(nearView.buyGap().signum() < 0);
     }
 
     @Test
@@ -526,16 +544,17 @@ class WishlistServiceTest {
         assertEquals(0, new BigDecimal("50").compareTo(plan.batches().get(1).price()));
         assertEquals(0, new BigDecimal("45").compareTo(plan.batches().get(2).price()));
 
-        // 下一批 = 触发价最高的待执行批次 55，相对现价 50 还差 +5（+10%）
+        // 下一批 = 触发价最高的待执行批次 55，相对现价 50 低 5（gap = 触发价 − 现价 = -5，-10%）
         assertEquals(0, plan.nextIndex());
         assertEquals(0, new BigDecimal("55").compareTo(plan.nextPrice()));
         assertEquals(0, new BigDecimal("30000").compareTo(plan.nextAmount()));
         assertEquals(0, new BigDecimal("5").compareTo(plan.nextGap()));
         assertEquals(0, new BigDecimal("10.00").compareTo(plan.nextGapPct()));
 
+        // 55 高于现价 50：现价已低于触发价（gap = +5 ≥ 0）→ 已到价，可执行
         WishlistBuildBatchView pending = plan.batches().get(0);
         assertEquals("pending", pending.status());
-        assertTrue(!pending.triggered());
+        assertTrue(pending.triggered());
         assertEquals(0, BigDecimal.ZERO.compareTo(pending.executedAmount()));
 
         // 50 触发价 = 现价，gap 为 0，已到价
@@ -546,11 +565,11 @@ class WishlistServiceTest {
         assertEquals(0, new BigDecimal("9900").compareTo(atPrice.executedAmount()));
         assertEquals("2026-12-19", atPrice.executedAt());
 
-        // 45 低于现价，gap 为负，已到价；未填成交股数时已执行金额按计划金额
+        // 45 低于现价 50，gap = -5：现价尚未跌到 45，未到价；未填成交股数时已执行金额按计划金额
         WishlistBuildBatchView below = plan.batches().get(2);
         assertEquals(0, new BigDecimal("-5").compareTo(below.gap()));
         assertEquals(0, new BigDecimal("-10.00").compareTo(below.gapPct()));
-        assertTrue(below.triggered());
+        assertTrue(!below.triggered());
         assertEquals(0, new BigDecimal("20000").compareTo(below.executedAmount()));
         // 未填成交价时默认取触发价
         assertEquals(0, new BigDecimal("45").compareTo(below.executedPrice()));
@@ -570,9 +589,9 @@ class WishlistServiceTest {
         assertEquals(0, new BigDecimal("1500").compareTo(plan.plannedAmount()));
         assertEquals(0, new BigDecimal("1500").compareTo(plan.remainingAmount()));
         assertEquals(0, new BigDecimal("0.0").compareTo(plan.progressPct()));
-        // 两批都低于现价 50，均已到价
-        assertTrue(plan.batches().get(0).triggered());
-        assertTrue(plan.batches().get(1).triggered());
+        // 两批 10 / 8 都低于现价 50（gap = 触发价 − 现价 < 0），现价尚未跌到触发价，未到价
+        assertTrue(!plan.batches().get(0).triggered());
+        assertTrue(!plan.batches().get(1).triggered());
         assertEquals(0, plan.nextIndex());
         assertEquals(0, new BigDecimal("10").compareTo(plan.nextPrice()));
 
@@ -600,7 +619,7 @@ class WishlistServiceTest {
         plan = onlyItem(ALICE).buildPlan();
         assertTrue(plan != null);
         assertEquals(1, plan.totalCount());
-        // 现价 47，触发价 48 → 还差 +1（+2.13%）
+        // 现价 47，触发价 48 → 现价已低于触发价，gap = +1（+2.13%），已到价
         assertEquals(0, new BigDecimal("1").compareTo(plan.nextGap()));
         assertEquals(0, new BigDecimal("2.13").compareTo(plan.nextGapPct()));
 

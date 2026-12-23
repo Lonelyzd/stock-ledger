@@ -42,18 +42,36 @@ public record StockRequest(
         @DecimalMin(value = "0", message = "每股分红不能为负")
         BigDecimal dps,
 
-        /** 止盈价（原币种），留空表示不提示 */
+        /** 固定止盈价（原币种），留空表示不提示或使用比例 */
         @DecimalMin(value = "0", message = "止盈价不能为负")
         BigDecimal stopProfitPrice,
 
-        /** 止损价（原币种），留空表示不提示 */
+        /** 固定止损价（原币种），留空表示不提示或使用比例 */
         @DecimalMin(value = "0", message = "止损价不能为负")
-        BigDecimal stopLossPrice) {
+        BigDecimal stopLossPrice,
 
-    /** 兼容旧调用（测试） */
+        /** 止盈比例（按分红摊薄每股成本的倍数，如 1.025），与固定止盈价二选一 */
+        @DecimalMin(value = "0", message = "止盈比例不能为负")
+        BigDecimal stopProfitRatio,
+
+        /** 止损比例（按分红摊薄每股成本的倍数，如 0.92），与固定止损价二选一 */
+        @DecimalMin(value = "0", message = "止损比例不能为负")
+        BigDecimal stopLossRatio) {
+
+    /** 兼容旧调用（测试）：不含止盈止损配置 */
     public StockRequest(String code, String name, String market, String currency,
                         BigDecimal currentPrice, String priceDate, String note,
                         List<String> tags, String group, BigDecimal dps) {
-        this(code, name, market, currency, currentPrice, priceDate, note, tags, group, dps, null, null);
+        this(code, name, market, currency, currentPrice, priceDate, note, tags, group, dps,
+                null, null, null, null);
+    }
+
+    /** 兼容旧调用：只有固定止盈止损价 */
+    public StockRequest(String code, String name, String market, String currency,
+                        BigDecimal currentPrice, String priceDate, String note,
+                        List<String> tags, String group, BigDecimal dps,
+                        BigDecimal stopProfitPrice, BigDecimal stopLossPrice) {
+        this(code, name, market, currency, currentPrice, priceDate, note, tags, group, dps,
+                stopProfitPrice, stopLossPrice, null, null);
     }
 }

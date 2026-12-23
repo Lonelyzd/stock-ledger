@@ -77,6 +77,30 @@
         return text === '' ? null : text;
     }
 
+    /* 心选到价临近阈值（%）：现价仍高于目标买入价、但差距不超过该值视为「临近」 */
+    var WISHLIST_NEAR_PCT = 3;
+
+    /* 现价已到买入目标价：目标买入价 − 现价 ≥ 0（现价低于或等于目标买入价） */
+    function wishlistBuyHit(row) {
+        var gap = row ? toNumber(row.buyGap) : null;
+        return gap !== null && gap >= 0;
+    }
+
+    /* 现价仍高于目标买入价但差距在 3% 以内：buyGap < 0 且 buyGapPct ≥ -3 */
+    function wishlistBuyNear(row) {
+        var gap = row ? toNumber(row.buyGap) : null;
+        var pct = row ? toNumber(row.buyGapPct) : null;
+        return gap !== null && gap < 0 && pct !== null && pct >= -WISHLIST_NEAR_PCT;
+    }
+
+    /* 到价提醒优先级：已到价 2 > 临近 1 > 其他 0 */
+    function wishlistBuyRank(row) {
+        if (wishlistBuyHit(row)) {
+            return 2;
+        }
+        return wishlistBuyNear(row) ? 1 : 0;
+    }
+
     /* 按日期字段倒序比较（日期为 YYYY-MM-DD 字符串，可直接比较），同日按 id 倒序 */
     function byDateDesc(field) {
         return function (a, b) {
@@ -220,6 +244,8 @@
                 detailTab: 'trades',
                 ledgerTab: 'trades',
                 tagFilter: [],
+                /* 持有页状态分段：open = 持仓中，closed = 已清仓（按 hasOpenPosition 区分，不混排） */
+                holdingStatus: 'open',
                 markets: ['A股', '港股', '美股', '基金', '可转债', '其他'],
 
                 stockDialogVisible: false,
@@ -237,8 +263,12 @@
                     priceDate: null,
                     note: '',
                     tags: [],
+                    stopProfitMode: 'price',
                     stopProfitPrice: null,
-                    stopLossPrice: null
+                    stopProfitRatio: null,
+                    stopLossMode: 'price',
+                    stopLossPrice: null,
+                    stopLossRatio: null
                 },
                 stockRules: {
                     code: [{ required: true, message: '请填写股票代码', trigger: 'blur' }],
@@ -338,7 +368,15 @@
                 targetsDialogVisible: false,
                 targetsEditingId: null,
                 targetsSaving: false,
-                targetsForm: { stopProfitPrice: null, stopLossPrice: null },
+                /* 每侧二选一：price 固定金额 / ratio 按分红摊薄成本的比例（如 1.025） */
+                targetsForm: {
+                    stopProfitMode: 'price',
+                    stopProfitPrice: null,
+                    stopProfitRatio: null,
+                    stopLossMode: 'price',
+                    stopLossPrice: null,
+                    stopLossRatio: null
+                },
                 /* 年度收息目标设置弹窗 */
                 annualTargetDialogVisible: false,
                 annualTargetSaving: false,
@@ -470,6 +508,32 @@
             },
             hasStocks: function () {
                 return this.stocks.length > 0;
+            },
+            /* 持仓中（quantity > 0）与已清仓的股票数量，供持有页分段切换与筛选提示使用 */
+            openStockCount: function () {
+                var count = 0;
+                this.stocks.forEach(function (stock) {
+                    if (stock.hasOpenPosition) {
+                        count += 1;
+                    }
+                });
+                return count;
+            },
+            closedStockCount: function () {
+                return this.stocks.length - this.openStockCount;
+            },
+            /* 当前状态分段下的股票总数（作为筛选计数分母） */
+            holdingTotal: function () {
+                return this.holdingStatus === 'closed' ? this.closedStockCount : this.openStockCount;
+            },
+            /* 当前状态下没有可展示股票时的空表文案 */
+            holdingEmptyText: function () {
+                if (this.tagFilter.length || this.groupFilter || this.marketFilter) {
+                    return '当前筛选条件下没有股票';
+                }
+                return this.holdingStatus === 'closed'
+                    ? '暂无已清仓股票'
+                    : (this.closedStockCount > 0 ? '暂无持仓股票，已清仓的可在「已清仓」查看' : '暂无股票，点击「添加股票」开始');
             },
             currentYear: function () {
                 return new Date().getFullYear();
@@ -619,6 +683,7 @@
                     var number = toNumber(value);
                     return number === null ? '—' : number.toFixed(2);
                 };
+                var self = this;
                 var pctText = function (value) {
                     var number = toNumber(value);
                     if (number === null) {
@@ -639,15 +704,17 @@
                     var loss = toNumber(stock.stopLossPrice);
                     var profitDist = toNumber(stock.stopProfitDistance);
                     var lossDist = toNumber(stock.stopLossDistance);
+                    var profitSource = self.targetSourceSuffix(stock.stopProfitRatio);
+                    var lossSource = self.targetSourceSuffix(stock.stopLossRatio);
                     if (stock.stopProfitHit) {
-                        alerts.push({ key: stock.id + '-profit', id: stock.id, row: stock, name: stock.name, type: 'profit', level: 'hit', text: '已达止盈价 ' + money(profit) });
+                        alerts.push({ key: stock.id + '-profit', id: stock.id, row: stock, name: stock.name, type: 'profit', level: 'hit', text: '已达止盈价 ' + money(profit) + profitSource });
                     } else if (profitDist !== null && profitDist <= 0.03) {
-                        alerts.push({ key: stock.id + '-profit', id: stock.id, row: stock, name: stock.name, type: 'profit', level: 'near', text: '接近止盈价 ' + money(profit) + '（距 ' + pctText(profitDist) + '）' });
+                        alerts.push({ key: stock.id + '-profit', id: stock.id, row: stock, name: stock.name, type: 'profit', level: 'near', text: '接近止盈价 ' + money(profit) + profitSource + '（距 ' + pctText(profitDist) + '）' });
                     }
                     if (stock.stopLossHit) {
-                        alerts.push({ key: stock.id + '-loss', id: stock.id, row: stock, name: stock.name, type: 'loss', level: 'hit', text: '已达止损价 ' + money(loss) });
+                        alerts.push({ key: stock.id + '-loss', id: stock.id, row: stock, name: stock.name, type: 'loss', level: 'hit', text: '已达止损价 ' + money(loss) + lossSource });
                     } else if (lossDist !== null && lossDist >= -0.03) {
-                        alerts.push({ key: stock.id + '-loss', id: stock.id, row: stock, name: stock.name, type: 'loss', level: 'near', text: '接近止损价 ' + money(loss) + '（距 ' + pctText(lossDist) + '）' });
+                        alerts.push({ key: stock.id + '-loss', id: stock.id, row: stock, name: stock.name, type: 'loss', level: 'near', text: '接近止损价 ' + money(loss) + lossSource + '（距 ' + pctText(lossDist) + '）' });
                     }
                 });
                 return alerts;
@@ -693,10 +760,10 @@
             autoTagsInvalid: function () {
                 return this.allTags.join('|');
             },
-            /* 持仓表只展示命中筛选标签的股票；多个标签之间是「或」的关系；
-             * 分组筛选、市场筛选与标签筛选是「与」的关系，分组为「未分组」时匹配 group 为空的股票，
-             * 市场为「未分类」时匹配 market 为空的股票 */
-            visibleStocks: function () {
+            /* 持仓表先按标签 / 分组 / 市场筛选，再按「持仓中 / 已清仓」分段，两段不混排；
+             * 标签多选之间是「或」的关系，分组、市场与标签筛选是「与」的关系，
+             * 分组为「未分组」时匹配 group 为空的股票，市场为「未分类」时匹配 market 为空的股票 */
+            filteredStocks: function () {
                 var selected = this.tagFilter || [];
                 var group = this.groupFilter;
                 var market = this.marketFilter;
@@ -731,24 +798,112 @@
                     });
                 });
             },
-            /* 心选：按分组筛选；分组为「未分组」时匹配 group 为空的条目 */
+            /* 当前分段下的股票：持仓中只取 hasOpenPosition=true，已清仓只取 false，两段永不混排 */
+            visibleStocks: function () {
+                var wantOpen = this.holdingStatus !== 'closed';
+                return this.filteredStocks.filter(function (stock) {
+                    return !!stock.hasOpenPosition === wantOpen;
+                });
+            },
+            /* 工具栏「按标签筛选」候选：按当前分段聚合，避免出现只在另一段存在的标签 */
+            holdingTagOptions: function () {
+                var wantOpen = this.holdingStatus !== 'closed';
+                var counter = {};
+                var order = [];
+                this.stocks.forEach(function (stock) {
+                    if (!!stock.hasOpenPosition !== wantOpen) {
+                        return;
+                    }
+                    (stock.tags || []).forEach(function (tag) {
+                        if (counter[tag] === undefined) {
+                            counter[tag] = 0;
+                            order.push(tag);
+                        }
+                        counter[tag] += 1;
+                    });
+                });
+                return order.sort(function (a, b) {
+                    return counter[b] - counter[a] || a.localeCompare(b, 'zh-CN');
+                });
+            },
+            /* 工具栏「按分组筛选」候选：按当前分段（持仓中 / 已清仓）聚合，避免出现该段没有的分组；
+             * 分组为空的股票统一归到「未分组」且排在最后 */
+            holdingGroupOptions: function () {
+                var wantOpen = this.holdingStatus !== 'closed';
+                var ungrouped = this.ungroupedLabel || '未分组';
+                var names = [];
+                var hasBlank = false;
+                this.stocks.forEach(function (stock) {
+                    if (!!stock.hasOpenPosition !== wantOpen) {
+                        return;
+                    }
+                    var name = (stock.group || '').trim();
+                    if (!name) {
+                        hasBlank = true;
+                    } else if (names.indexOf(name) < 0) {
+                        names.push(name);
+                    }
+                });
+                if (hasBlank) {
+                    names.push(ungrouped);
+                }
+                return names;
+            },
+            /* 工具栏「按市场筛选」候选：按当前分段聚合，市场为空的归到「未分类」且排在最后 */
+            holdingMarketOptions: function () {
+                var wantOpen = this.holdingStatus !== 'closed';
+                var unclassified = this.unclassifiedMarketLabel || '未分类';
+                var names = [];
+                var hasBlank = false;
+                this.stocks.forEach(function (stock) {
+                    if (!!stock.hasOpenPosition !== wantOpen) {
+                        return;
+                    }
+                    var name = (stock.market || '').trim();
+                    if (!name) {
+                        hasBlank = true;
+                    } else if (names.indexOf(name) < 0) {
+                        names.push(name);
+                    }
+                });
+                if (hasBlank) {
+                    names.push(unclassified);
+                }
+                return names;
+            },
+            /* 当前是否有任何筛选条件生效（用于工具栏提示切换） */
+            hasHoldingFilters: function () {
+                return !!(this.tagFilter.length || this.groupFilter || this.marketFilter);
+            },
+            /* 心选：按分组筛选；分组为「未分组」时匹配 group 为空的条目。
+             * 已到 / 临近目标买入价的条目稳定提到最前，其余保持原有顺序 */
             visibleWishlist: function () {
                 var group = this.wishlistGroupFilter;
                 var self = this;
-                if (!group) {
-                    return this.wishlist;
+                var list = this.wishlist;
+                if (group) {
+                    list = this.wishlist.filter(function (item) {
+                        var name = (item.group || '').trim();
+                        if (group === (self.wishlistUngroupedLabel || '未分组')) {
+                            return name === '';
+                        }
+                        return name === group;
+                    });
                 }
-                return this.wishlist.filter(function (item) {
-                    var name = (item.group || '').trim();
-                    if (group === (self.wishlistUngroupedLabel || '未分组')) {
-                        return name === '';
-                    }
-                    return name === group;
+                return list.map(function (item, index) {
+                    return { item: item, index: index };
+                }).sort(function (a, b) {
+                    return (wishlistBuyRank(b.item) - wishlistBuyRank(a.item)) || (a.index - b.index);
+                }).map(function (entry) {
+                    return entry.item;
                 });
             },
-            /* 心选统计：关注只数、所处网格档位分布、专属网格数量、已规划建仓数量 */
+            /* 心选统计：关注只数、所处网格档位分布、专属网格数量、已规划建仓数量、买入到价 / 临近数量 */
             wishlistStats: function () {
-                var stats = { total: this.wishlist.length, buy: 0, hold: 0, sell: 0, customGrid: 0, planned: 0 };
+                var stats = {
+                    total: this.wishlist.length, buy: 0, hold: 0, sell: 0,
+                    customGrid: 0, planned: 0, buyHit: 0, buyNear: 0
+                };
                 this.wishlist.forEach(function (item) {
                     if (item.gridAction === 'buy') {
                         stats.buy += 1;
@@ -763,8 +918,40 @@
                     if (item.buildPlan) {
                         stats.planned += 1;
                     }
+                    if (wishlistBuyHit(item)) {
+                        stats.buyHit += 1;
+                    } else if (wishlistBuyNear(item)) {
+                        stats.buyNear += 1;
+                    }
                 });
                 return stats;
+            },
+            /* 心选买入到价提醒：列出当前可见条目中已到价 / 临近目标买入价的股票，供顶部提醒条展示 */
+            wishlistBuyAlerts: function () {
+                var alerts = [];
+                var self = this;
+                this.visibleWishlist.forEach(function (item) {
+                    if (wishlistBuyHit(item)) {
+                        alerts.push({
+                            key: item.id,
+                            row: item,
+                            name: item.name,
+                            level: 'hit',
+                            text: '现价 ' + self.money(item.currentPrice) + ' ≤ 目标买入价 ' + self.money(item.buyTargetPrice)
+                        });
+                    } else if (wishlistBuyNear(item)) {
+                        var pct = toNumber(item.buyGapPct);
+                        alerts.push({
+                            key: item.id,
+                            row: item,
+                            name: item.name,
+                            level: 'near',
+                            text: '现价 ' + self.money(item.currentPrice) + '，距目标买入价 ' + self.money(item.buyTargetPrice)
+                                + (pct === null ? '' : ' 仅高 ' + Math.abs(pct).toFixed(2) + '%')
+                        });
+                    }
+                });
+                return alerts;
             },
             /* 当前正在编辑的心选条目；新增或已删除时为 null */
             wishlistEditingRow: function () {
@@ -814,17 +1001,22 @@
                 if (price === null || price <= 0 || (buy === null && sell === null)) {
                     return '';
                 }
-                var gapText = function (gap) {
+                var gapText = function (gap, isBuy) {
                     var pct = gap / price * 100;
                     var sign = pct > 0 ? '+' : '';
-                    return (gap <= 0 ? '已到价 ' : '还差 ') + self.signed(gap) + '（' + sign + pct.toFixed(2) + '%）';
+                    var hit = isBuy ? gap >= 0 : gap <= 0;
+                    var near = isBuy
+                        ? (gap < 0 && pct >= -WISHLIST_NEAR_PCT)
+                        : (gap > 0 && pct <= WISHLIST_NEAR_PCT);
+                    var note = hit ? '已到价 ' : (near ? '临近 ' : '还差 ');
+                    return note + self.signed(gap) + '（' + sign + pct.toFixed(2) + '%）';
                 };
                 var segments = [];
                 if (buy !== null) {
-                    segments.push('买入 ' + gapText(round2(buy - price)));
+                    segments.push('买入 ' + gapText(round2(buy - price), true));
                 }
                 if (sell !== null) {
-                    segments.push('卖出 ' + gapText(round2(sell - price)));
+                    segments.push('卖出 ' + gapText(round2(sell - price), false));
                 }
                 return '按现价 ' + self.money(price) + '：' + segments.join(' · ');
             },
@@ -919,7 +1111,7 @@
                     var price = toNumber(self.buildPlanRow && self.buildPlanRow.currentPrice);
                     if (price !== null && price > 0) {
                         var gap = round2(next - price);
-                        text += '；下一批 ' + this.money(next) + (gap <= 0 ? ' 已到价' : '，还差 ' + this.signed(gap) + '（' + this.signedPct(gap * 100 / price) + '）');
+                        text += '；下一批 ' + this.money(next) + (gap >= 0 ? ' 已到价' : '，还差 ' + this.signed(gap) + '（' + this.signedPct(gap * 100 / price) + '）');
                     } else {
                         text += '；下一批触发价 ' + this.money(next);
                     }
@@ -1601,6 +1793,28 @@
                 this.groupFilter = '';
                 this.marketFilter = '';
             },
+            /* 切换「持仓中 / 已清仓」分段，表格数据源随之切换，并重新计算表格布局；
+             * 清掉只属于另一段的筛选值，避免切过去后停在空表上 */
+            switchHoldingStatus: function (status) {
+                var next = status === 'closed' ? 'closed' : 'open';
+                if (this.holdingStatus === next) {
+                    return;
+                }
+                this.holdingStatus = next;
+                if (this.groupFilter && this.holdingGroupOptions.indexOf(this.groupFilter) < 0) {
+                    this.groupFilter = '';
+                }
+                if (this.marketFilter && this.holdingMarketOptions.indexOf(this.marketFilter) < 0) {
+                    this.marketFilter = '';
+                }
+                if (this.tagFilter.length) {
+                    var available = this.holdingTagOptions;
+                    this.tagFilter = this.tagFilter.filter(function (tag) {
+                        return available.indexOf(tag) >= 0;
+                    });
+                }
+                this.relayoutTables();
+            },
 
             /* ---------- 年度收息目标 ---------- */
             /* 目标保存后重新拉看板刷新达成进度与所需本金 */
@@ -1652,12 +1866,18 @@
             },
 
             /* ---------- 止盈止损 ---------- */
-            /* 持仓表「止盈止损」列弹窗：只改这两个价，不动股票其余字段 */
+            /* 持仓表「止盈止损」列弹窗：只改这两侧配置，不动股票其余字段 */
             openTargetsDialog: function (row) {
                 this.targetsEditingId = row ? row.id : null;
+                var profitRatio = row ? toNumber(row.stopProfitRatio) : null;
+                var lossRatio = row ? toNumber(row.stopLossRatio) : null;
                 this.targetsForm = {
-                    stopProfitPrice: row ? toNumber(row.stopProfitPrice) : null,
-                    stopLossPrice: row ? toNumber(row.stopLossPrice) : null
+                    stopProfitMode: profitRatio !== null ? 'ratio' : 'price',
+                    stopProfitPrice: row && profitRatio === null ? toNumber(row.stopProfitPrice) : null,
+                    stopProfitRatio: profitRatio,
+                    stopLossMode: lossRatio !== null ? 'ratio' : 'price',
+                    stopLossPrice: row && lossRatio === null ? toNumber(row.stopLossPrice) : null,
+                    stopLossRatio: lossRatio
                 };
                 this.targetsDialogVisible = true;
             },
@@ -1667,8 +1887,13 @@
                 if (!id) {
                     return;
                 }
-                var profit = optionalNumber(self.targetsForm.stopProfitPrice);
-                var loss = optionalNumber(self.targetsForm.stopLossPrice);
+                var form = self.targetsForm || {};
+                var useProfitRatio = form.stopProfitMode === 'ratio';
+                var useLossRatio = form.stopLossMode === 'ratio';
+                var profit = useProfitRatio ? null : optionalNumber(form.stopProfitPrice);
+                var loss = useLossRatio ? null : optionalNumber(form.stopLossPrice);
+                var profitRatio = useProfitRatio ? optionalNumber(form.stopProfitRatio) : null;
+                var lossRatio = useLossRatio ? optionalNumber(form.stopLossRatio) : null;
                 if (profit !== null && profit < 0) {
                     self.$message.warning('止盈价不能为负');
                     return;
@@ -1677,10 +1902,23 @@
                     self.$message.warning('止损价不能为负');
                     return;
                 }
+                if (profitRatio !== null && profitRatio < 0) {
+                    self.$message.warning('止盈比例不能为负');
+                    return;
+                }
+                if (lossRatio !== null && lossRatio < 0) {
+                    self.$message.warning('止损比例不能为负');
+                    return;
+                }
                 self.targetsSaving = true;
                 request('/api/stocks/' + id + '/targets', {
                     method: 'PATCH',
-                    body: { stopProfitPrice: profit, stopLossPrice: loss }
+                    body: {
+                        stopProfitPrice: profit,
+                        stopLossPrice: loss,
+                        stopProfitRatio: profitRatio,
+                        stopLossRatio: lossRatio
+                    }
                 }).then(function () {
                     self.$message.success('止盈止损已保存');
                     self.targetsDialogVisible = false;
@@ -1690,6 +1928,59 @@
                 }).then(function () {
                     self.targetsSaving = false;
                 });
+            },
+            /* 止盈止损比例的文字形式，去掉无意义的尾零（1.0250 → 1.025） */
+            targetRatioText: function (value) {
+                var number = toNumber(value);
+                if (number === null) {
+                    return '';
+                }
+                return String(parseFloat(number.toFixed(4)));
+            },
+            /* 比例模式的来源后缀，如「（成本×1.025）」；固定金额模式返回空串 */
+            targetSourceSuffix: function (ratio) {
+                var number = toNumber(ratio);
+                if (number === null) {
+                    return '';
+                }
+                return '（成本×' + this.targetRatioText(number) + '）';
+            },
+            /* 止盈止损弹窗 / 股票弹窗里每侧的比例换算预览；比例模式且填了有效比例时展示 */
+            targetRatioPreview: function (setup) {
+                var isStockForm = setup.form === 'stock';
+                var form = (isStockForm ? this.stockForm : this.targetsForm) || {};
+                if (!form[setup.modeField] || form[setup.modeField] !== 'ratio') {
+                    return '';
+                }
+                var ratio = optionalNumber(form[setup.ratioField]);
+                if (ratio === null || ratio <= 0) {
+                    return '';
+                }
+                var fallback = '× 分红摊薄成本（当前无持仓成本，暂不换算目标价）';
+                var row = this.stockById(isStockForm ? this.stockEditingId : this.targetsEditingId);
+                var cost = row ? toNumber(row.dilutedDividendCost) : null;
+                if (cost === null) {
+                    return fallback;
+                }
+                var price = cost * ratio;
+                return '分红摊薄成本 ' + this.money(cost, 4) + ' × ' + this.targetRatioText(ratio)
+                    + ' ≈ ' + this.money(price, 4);
+            },
+            /* 股票弹窗里与持仓表同口径的止盈止损校验，返回提示文案；通过返回空串 */
+            validateStockTargets: function (payload) {
+                if (payload.stopProfitPrice !== null && payload.stopProfitPrice < 0) {
+                    return '止盈价不能为负';
+                }
+                if (payload.stopLossPrice !== null && payload.stopLossPrice < 0) {
+                    return '止损价不能为负';
+                }
+                if (payload.stopProfitRatio !== null && payload.stopProfitRatio < 0) {
+                    return '止盈比例不能为负';
+                }
+                if (payload.stopLossRatio !== null && payload.stopLossRatio < 0) {
+                    return '止损比例不能为负';
+                }
+                return '';
             },
             /* 距触发涨跌幅，正数带 +，显示为百分比 */
             distanceText: function (value) {
@@ -1701,12 +1992,21 @@
                 var text = (percent >= 0 ? '+' : '') + percent.toFixed(2) + '%';
                 return text;
             },
-            /* 该持仓是否已设置止盈或止损价 */
+            /* 已清仓持有天数：后端按 清仓日期 − 首次买入日期 给自然日，0 天是合法值（当日买当日卖清） */
+            holdingDaysText: function (days) {
+                var number = toNumber(days);
+                if (number === null) {
+                    return '—';
+                }
+                return number + ' 天';
+            },
+            /* 该持仓是否已设置止盈或止损配置（固定价或成本比例任一即可） */
             hasTargets: function (row) {
                 if (!row) {
                     return false;
                 }
-                return toNumber(row.stopProfitPrice) !== null || toNumber(row.stopLossPrice) !== null;
+                return toNumber(row.stopProfitPrice) !== null || toNumber(row.stopLossPrice) !== null
+                    || toNumber(row.stopProfitRatio) !== null || toNumber(row.stopLossRatio) !== null;
             },
             /* 某个月份的柱状图提示：已到账 / 待发放 / 笔数 */
             monthTitle: function (m) {
@@ -1734,11 +2034,17 @@
                     return '';
                 }
                 var profit = toNumber(row.stopProfitPrice);
-                if (profit === null) {
-                    return '尚未设置止盈价，点击设置';
+                var ratio = toNumber(row.stopProfitRatio);
+                if (profit === null && ratio === null) {
+                    return '尚未设置止盈，点击设置';
                 }
+                if (profit === null) {
+                    return '止盈比例 ' + this.targetRatioText(ratio) + '（分红摊薄成本 × ' + this.targetRatioText(ratio) + '）'
+                        + '，当前无持仓成本，暂不提供距触发提示';
+                }
+                var source = this.targetSourceSuffix(ratio);
                 var price = toNumber(row.currentPrice);
-                var base = '止盈价 ' + this.money(profit, 2);
+                var base = '止盈价 ' + this.money(profit, 2) + source;
                 if (price === null || price <= 0) {
                     return base + '，填写现价后提供距触发提示';
                 }
@@ -1750,11 +2056,17 @@
                     return '';
                 }
                 var loss = toNumber(row.stopLossPrice);
-                if (loss === null) {
-                    return '尚未设置止损价，点击设置';
+                var ratio = toNumber(row.stopLossRatio);
+                if (loss === null && ratio === null) {
+                    return '尚未设置止损，点击设置';
                 }
+                if (loss === null) {
+                    return '止损比例 ' + this.targetRatioText(ratio) + '（分红摊薄成本 × ' + this.targetRatioText(ratio) + '）'
+                        + '，当前无持仓成本，暂不提供距触发提示';
+                }
+                var source = this.targetSourceSuffix(ratio);
                 var price = toNumber(row.currentPrice);
-                var base = '止损价 ' + this.money(loss, 2);
+                var base = '止损价 ' + this.money(loss, 2) + source;
                 if (price === null || price <= 0) {
                     return base + '，填写现价后提供距触发提示';
                 }
@@ -2587,6 +2899,63 @@
                 return !!row && ((row.buyGap !== null && row.buyGap !== undefined)
                     || (row.sellGap !== null && row.sellGap !== undefined));
             },
+            /* 现价已到买入目标价：目标买入价 − 现价 ≥ 0（现价低于或等于目标买入价） */
+            buyGapHit: function (row) {
+                return wishlistBuyHit(row);
+            },
+            /* 现价仍高于目标买入价，但差距在 3% 以内 */
+            buyGapNear: function (row) {
+                return wishlistBuyNear(row);
+            },
+            /* 距买入目标价的样式类：已到价 gap-hit（红）、临近 gap-near（橙）、其余 gap-wait */
+            buyGapClass: function (row) {
+                if (wishlistBuyHit(row)) {
+                    return 'gap-hit';
+                }
+                if (wishlistBuyNear(row)) {
+                    return 'gap-near';
+                }
+                return 'gap-wait';
+            },
+            /* 距买入目标价的文案：已到价 / 临近 / 还差 */
+            buyGapNote: function (row) {
+                if (wishlistBuyHit(row)) {
+                    return '已到价';
+                }
+                if (wishlistBuyNear(row)) {
+                    return '临近';
+                }
+                return '还差';
+            },
+            /* 股票列到价 / 临近徽标的悬停说明 */
+            wishlistBuyHint: function (row) {
+                if (!row) {
+                    return '';
+                }
+                if (wishlistBuyHit(row)) {
+                    return '现价 ' + this.money(row.currentPrice) + '，已低于或等于目标买入价 ' + this.money(row.buyTargetPrice);
+                }
+                if (wishlistBuyNear(row)) {
+                    var pct = toNumber(row.buyGapPct);
+                    return '现价 ' + this.money(row.currentPrice) + '，距目标买入价 ' + this.money(row.buyTargetPrice)
+                        + (pct === null ? '' : ' 仅高 ' + Math.abs(pct).toFixed(2) + '%');
+                }
+                return '';
+            },
+            /* 心选表格行高亮：已到价整行红底，临近整行橙底 */
+            wishlistRowClass: function (context) {
+                var row = context && context.row;
+                if (!row) {
+                    return '';
+                }
+                if (wishlistBuyHit(row)) {
+                    return 'wishlist-hit';
+                }
+                if (wishlistBuyNear(row)) {
+                    return 'wishlist-near';
+                }
+                return '';
+            },
             /* 网格动作 → el-tag 类型：高息买入用红色（涨），低息卖出用绿色（跌），合理区灰色 */
             gridActionTag: function (action) {
                 if (action === 'buy') {
@@ -2892,7 +3261,7 @@
                     batch.executedAt = '';
                 }
             },
-            /* 弹窗内单批触发价相对现价的差额：hit=true 表示已到价 */
+            /* 弹窗内单批触发价相对现价的差额：hit=true 表示现价已跌到或低于触发价 */
             planBatchGap: function (price) {
                 var trigger = toNumber(price);
                 var current = this.buildPlanRow ? toNumber(this.buildPlanRow.currentPrice) : null;
@@ -2900,7 +3269,7 @@
                     return { hit: false, gap: null, pct: null };
                 }
                 var gap = round2(trigger - current);
-                return { hit: gap <= 0, gap: gap, pct: gap * 100 / current };
+                return { hit: gap >= 0, gap: gap, pct: gap * 100 / current };
             },
             planBatchGapText: function (price) {
                 var result = this.planBatchGap(price);
@@ -3074,8 +3443,12 @@
                     tags: row && row.tags ? row.tags.slice() : [],
                     group: row ? (row.group || '') : '',
                     dps: row ? toNumber(row.dps) : null,
-                    stopProfitPrice: row ? toNumber(row.stopProfitPrice) : null,
-                    stopLossPrice: row ? toNumber(row.stopLossPrice) : null
+                    stopProfitMode: row && toNumber(row.stopProfitRatio) !== null ? 'ratio' : 'price',
+                    stopProfitPrice: row && toNumber(row.stopProfitRatio) === null ? toNumber(row.stopProfitPrice) : null,
+                    stopProfitRatio: row ? toNumber(row.stopProfitRatio) : null,
+                    stopLossMode: row && toNumber(row.stopLossRatio) !== null ? 'ratio' : 'price',
+                    stopLossPrice: row && toNumber(row.stopLossRatio) === null ? toNumber(row.stopLossPrice) : null,
+                    stopLossRatio: row ? toNumber(row.stopLossRatio) : null
                 };
                 self.stockDialogVisible = true;
                 self.$nextTick(function () {
@@ -3165,9 +3538,20 @@
                         tags: self.stockForm.tags || [],
                         group: emptyToNull(self.stockForm.group),
                         dps: optionalNumber(self.stockForm.dps),
-                        stopProfitPrice: optionalNumber(self.stockForm.stopProfitPrice),
-                        stopLossPrice: optionalNumber(self.stockForm.stopLossPrice)
+                        stopProfitPrice: self.stockForm.stopProfitMode === 'ratio'
+                            ? null : optionalNumber(self.stockForm.stopProfitPrice),
+                        stopLossPrice: self.stockForm.stopLossMode === 'ratio'
+                            ? null : optionalNumber(self.stockForm.stopLossPrice),
+                        stopProfitRatio: self.stockForm.stopProfitMode === 'ratio'
+                            ? optionalNumber(self.stockForm.stopProfitRatio) : null,
+                        stopLossRatio: self.stockForm.stopLossMode === 'ratio'
+                            ? optionalNumber(self.stockForm.stopLossRatio) : null
                     };
+                    var badField = self.validateStockTargets(payload);
+                    if (badField) {
+                        self.$message.warning(badField);
+                        return;
+                    }
                     self.saving = true;
                     var promise = self.stockEditingId
                         ? request('/api/stocks/' + self.stockEditingId, { method: 'PUT', body: payload })

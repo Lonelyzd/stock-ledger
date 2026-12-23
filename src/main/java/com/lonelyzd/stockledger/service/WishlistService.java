@@ -633,7 +633,8 @@ public class WishlistService {
             BigDecimal price = b.price();
             BigDecimal gap = gap(price, currentPrice);
             BigDecimal gapPct = gapPct(gap, currentPrice);
-            boolean triggered = gap != null && gap.signum() <= 0;
+            // 现价 ≤ 触发价（gap = 触发价 − 现价 ≥ 0）视为已到价，可执行
+            boolean triggered = gap != null && gap.signum() >= 0;
             boolean done = b.isDone();
             BigDecimal batchAmount = b.amount();
             if (batchAmount == null) {

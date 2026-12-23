@@ -246,10 +246,24 @@
                         已关注 {{ wishlistStats.total }} 只：买入区 {{ wishlistStats.buy }} · 合理区 {{ wishlistStats.hold }} · 卖出区 {{ wishlistStats.sell }}
                         <template v-if="wishlistStats.planned"> · 已规划建仓 {{ wishlistStats.planned }} 只</template>
                         <template v-if="wishlistStats.customGrid"> · 专属网格 {{ wishlistStats.customGrid }} 只</template>
+                        <template v-if="wishlistStats.buyHit || wishlistStats.buyNear">
+                            · <span class="wishlist-hit-stat" v-if="wishlistStats.buyHit">已到价 {{ wishlistStats.buyHit }} 只</span>
+                            <span class="wishlist-near-stat" v-if="wishlistStats.buyNear">临近 {{ wishlistStats.buyNear }} 只</span>
+                        </template>
+                    </span>
+                </div>
+                <!-- 买入到价提醒：现价已跌到 / 临近（3% 内）目标买入价的条目，点击可打开编辑 -->
+                <div class="wishlist-buy-alerts" v-if="!wishlistLoading && wishlistBuyAlerts.length">
+                    <span class="wishlist-buy-alerts-title"><i class="el-icon-warning-outline"></i>买入到价提醒</span>
+                    <span v-for="a in wishlistBuyAlerts" :key="a.key" class="wishlist-buy-alert"
+                          :class="a.level === 'hit' ? 'is-hit' : 'is-near'"
+                          title="点击可调整该股目标买入价" @click="openWishlistDialog(a.row)">
+                        <b>{{ a.name }}</b>{{ a.text }}
                     </span>
                 </div>
                 <el-table ref="wishlistTable" :data="visibleWishlist" v-loading="wishlistLoading" size="small" border stripe
                           height="100%" empty-text="还没有自选，点击「添加自选」"
+                          :row-class-name="wishlistRowClass"
                           class="data-table table-fill">
                     <el-table-column label="股票" min-width="210" fixed="left">
                         <template slot-scope="scope">
@@ -257,6 +271,11 @@
                                 <span class="stock-name">{{ scope.row.name }}</span>
                                 <span class="stock-code">{{ scope.row.code }}</span>
                                 <el-tag size="mini" type="info" disable-transitions>{{ scope.row.market }}</el-tag>
+                                <el-tag v-if="buyGapHit(scope.row) || buyGapNear(scope.row)" size="mini" disable-transitions
+                                        class="buy-hit-chip" :type="buyGapHit(scope.row) ? 'danger' : 'warning'"
+                                        effect="dark" :title="wishlistBuyHint(scope.row)">
+                                    {{ buyGapHit(scope.row) ? '到买入价' : '临近买入价' }}
+                                </el-tag>
                                 <el-tag v-if="scope.row.gridAction" size="mini" disable-transitions class="grid-chip"
                                         :type="gridActionTag(scope.row.gridAction)"
                                         :title="'当前股息率所处网格档位：' + (scope.row.gridLabel || '—')">
@@ -315,12 +334,12 @@
                         <template slot-scope="scope">
                             <div v-if="hasGap(scope.row)" class="gap-cell">
                                 <div v-if="scope.row.buyGap !== null && scope.row.buyGap !== undefined"
-                                     :class="scope.row.buyGap <= 0 ? 'gap-hit' : 'gap-wait'">
+                                     :class="buyGapClass(scope.row)">
                                     <span class="gap-label">买入</span>
                                     <span class="gap-value">{{ signed(scope.row.buyGap) }}
                                         <template v-if="scope.row.buyGapPct !== null && scope.row.buyGapPct !== undefined">（{{ signedPct(scope.row.buyGapPct) }}）</template>
                                     </span>
-                                    <span class="gap-note">{{ scope.row.buyGap <= 0 ? '已到价' : '还差' }}</span>
+                                    <span class="gap-note">{{ buyGapNote(scope.row) }}</span>
                                 </div>
                                 <div v-if="scope.row.sellGap !== null && scope.row.sellGap !== undefined"
                                      :class="scope.row.sellGap <= 0 ? 'gap-hit' : 'gap-wait'">
@@ -378,10 +397,10 @@
                                 </div>
                                 <div v-if="scope.row.buildPlan.nextPrice !== null && scope.row.buildPlan.nextPrice !== undefined"
                                      class="plan-next"
-                                     :class="scope.row.buildPlan.nextGap !== null && scope.row.buildPlan.nextGap <= 0 ? 'gap-hit' : 'gap-wait'">
+                                     :class="scope.row.buildPlan.nextGap !== null && scope.row.buildPlan.nextGap >= 0 ? 'gap-hit' : 'gap-wait'">
                                     下一批 {{ money(scope.row.buildPlan.nextPrice) }}
                                     <template v-if="scope.row.buildPlan.nextGap !== null && scope.row.buildPlan.nextGap !== undefined">
-                                        · {{ scope.row.buildPlan.nextGap <= 0 ? '已到价' : '还差 ' + signed(scope.row.buildPlan.nextGap) + '（' + signedPct(scope.row.buildPlan.nextGapPct) + '）' }}
+                                        · {{ scope.row.buildPlan.nextGap >= 0 ? '已到价' : '还差 ' + signed(scope.row.buildPlan.nextGap) + '（' + signedPct(scope.row.buildPlan.nextGapPct) + '）' }}
                                     </template>
                                 </div>
                                 <div v-else class="muted plan-next">
@@ -427,22 +446,36 @@
                 <div class="view-head">
                     <h2 class="view-title">持有</h2>
                     <span class="muted view-sub">点击股票名称可在当前页下钻，点「明细」进入该股明细子页</span>
+                    <div class="status-switch" role="tablist" aria-label="持仓状态切换">
+                        <button type="button" role="tab" class="status-switch-btn"
+                                :class="{ 'is-active': holdingStatus === 'open' }"
+                                :aria-selected="holdingStatus === 'open'"
+                                @click="switchHoldingStatus('open')">
+                            持仓中<span class="status-switch-count">{{ openStockCount }}</span>
+                        </button>
+                        <button type="button" role="tab" class="status-switch-btn"
+                                :class="{ 'is-active': holdingStatus === 'closed' }"
+                                :aria-selected="holdingStatus === 'closed'"
+                                @click="switchHoldingStatus('closed')">
+                            已清仓<span class="status-switch-count">{{ closedStockCount }}</span>
+                        </button>
+                    </div>
                 </div>
                 <div class="toolbar">
                     <el-button type="primary" size="small" icon="el-icon-plus" @click="openStockDialog()">添加股票</el-button>
                     <el-button size="small" icon="el-icon-plus" @click="openTradeDialog()">记一笔交易</el-button>
                     <el-button size="small" icon="el-icon-refresh" :loading="priceRefreshing" @click="refreshPrices()">刷新现价</el-button>
                     <el-select v-model="tagFilter" multiple collapse-tags clearable size="small"
-                               class="tag-filter" placeholder="按标签筛选" :disabled="!allTags.length">
-                        <el-option v-for="tag in allTags" :key="tag" :label="tag" :value="tag"></el-option>
+                               class="tag-filter" placeholder="按标签筛选" :disabled="!holdingTagOptions.length">
+                        <el-option v-for="tag in holdingTagOptions" :key="tag" :label="tag" :value="tag"></el-option>
                     </el-select>
                     <el-select v-model="groupFilter" clearable size="small" class="group-filter"
-                               placeholder="按分组筛选" :disabled="!groupSummaries.length">
-                        <el-option v-for="g in groupSummaries" :key="g.group" :label="g.group" :value="g.group"></el-option>
+                               placeholder="按分组筛选" :disabled="!holdingGroupOptions.length">
+                        <el-option v-for="g in holdingGroupOptions" :key="g" :label="g" :value="g"></el-option>
                     </el-select>
                     <el-select v-model="marketFilter" clearable size="small" class="group-filter market-filter"
-                               placeholder="按市场筛选" :disabled="!marketSummaries.length">
-                        <el-option v-for="m in marketSummaries" :key="m.market" :label="m.market" :value="m.market"></el-option>
+                               placeholder="按市场筛选" :disabled="!holdingMarketOptions.length">
+                        <el-option v-for="m in holdingMarketOptions" :key="m" :label="m" :value="m"></el-option>
                     </el-select>
                     <el-dropdown trigger="click" size="small" @command="openLedger">
                         <el-button size="small" icon="el-icon-document">
@@ -453,14 +486,14 @@
                             <el-dropdown-item command="dividends">全部分红记录</el-dropdown-item>
                         </el-dropdown-menu>
                     </el-dropdown>
-                    <span class="muted toolbar-tip" v-if="!tagFilter.length && !groupFilter && !marketFilter">现价自动从行情接口获取，也可在表格中手动覆盖；未填现价时，市值按持仓成本计算。</span>
-                    <span class="muted toolbar-tip" v-else>已筛选：显示 {{ visibleStocks.length }} / {{ stocks.length }} 只
+                    <span class="muted toolbar-tip" v-if="!hasHoldingFilters">{{ holdingStatus === 'closed' ? '已清仓股票单独列出，与持仓中股票分开查看。' : '现价自动从行情接口获取，也可在表格中手动覆盖；未填现价时，市值按持仓成本计算。' }}</span>
+                    <span class="muted toolbar-tip" v-else>已筛选：显示 {{ visibleStocks.length }} / {{ holdingTotal }} 只
                         <el-button type="text" size="mini" @click="clearHoldingFilters">清空筛选</el-button>
                     </span>
                 </div>
 
-                <!-- 止盈止损提醒：触及或临近（±3% 内）的持仓 -->
-                <div class="target-alerts" v-if="!loading && targetAlerts.length">
+                <!-- 止盈止损提醒：触及或临近（±3% 内）的持仓；已清仓分段不显示 -->
+                <div class="target-alerts" v-if="holdingStatus !== 'closed' && !loading && targetAlerts.length">
                     <span class="target-alerts-title"><i class="el-icon-warning-outline"></i>止盈止损提醒</span>
                     <span v-for="a in targetAlerts" :key="a.key" class="target-alert"
                           :class="['is-' + a.type, a.level === 'hit' ? 'is-hit' : '']"
@@ -469,8 +502,8 @@
                     </span>
                 </div>
 
-                <!-- 持有页收息概览：年度目标 / 12 个月收息 / 市场与分组分布 -->
-                <section class="holdings-board" v-if="showOverview && !loading && forecast && forecast.totalCount">
+                <!-- 持有页收息概览：年度目标 / 12 个月收息 / 市场与分组分布；已清仓分段不显示 -->
+                <section class="holdings-board" v-if="showOverview && holdingStatus !== 'closed' && !loading && forecast && forecast.totalCount">
                     <div class="holdings-board-head">
                         <span class="holdings-board-title">收息概览</span>
                         <span class="muted" v-if="annualTargetSet">年度目标 ¥{{ money(annualTarget.annualTarget) }}</span>
@@ -600,8 +633,9 @@
                 </section>
 
                 <el-table ref="holdingsTable" :data="visibleStocks" v-loading="loading" size="small" border stripe
+                          :key="'holdings-' + holdingStatus"
                           :height="fitView ? '100%' : null"
-                          :empty-text="(tagFilter.length || groupFilter || marketFilter) ? '当前筛选条件下没有股票' : '暂无股票，点击「添加股票」开始'"
+                          :empty-text="holdingEmptyText"
                           class="data-table table-fill">
                     <el-table-column label="股票" min-width="200" fixed="left">
                         <template slot-scope="scope">
@@ -609,7 +643,7 @@
                                 <span class="stock-name stock-link" @click="openStockDetail(scope.row)">{{ scope.row.name }}</span>
                                 <span class="stock-code">{{ scope.row.code }}</span>
                                 <el-tag size="mini" type="info" disable-transitions>{{ scope.row.market }}</el-tag>
-                                <el-tag size="mini" type="success" disable-transitions v-if="!scope.row.hasOpenPosition">已清仓</el-tag>
+                                <el-tag size="mini" type="success" disable-transitions v-if="!scope.row.hasOpenPosition && holdingStatus !== 'closed'">已清仓</el-tag>
                             </div>
                         </template>
                     </el-table-column>
@@ -629,46 +663,62 @@
                             </el-select>
                         </template>
                     </el-table-column>
-                    <el-table-column label="现价" width="120" align="right">
+                    <!-- ===== 持仓中专属列：仅在持仓段展示 ===== -->
+                    <el-table-column v-if="holdingStatus !== 'closed'" label="现价" width="120" align="right">
                         <template slot-scope="scope">
                             <el-input v-model="scope.row.currentPrice" size="mini" class="price-input"
                                       :disabled="!scope.row.hasOpenPosition"
                                       @change="savePrice(scope.row)" placeholder="自动获取"></el-input>
                         </template>
                     </el-table-column>
-                    <el-table-column label="止盈止损" width="168" align="center">
+                    <el-table-column v-if="holdingStatus !== 'closed'" label="止盈止损" width="196" align="center">
                         <template slot-scope="scope">
                             <div v-if="hasTargets(scope.row)" class="targets-cell" @click="openTargetsDialog(scope.row)"
-                                 title="点击调整止盈止损价">
+                                 title="点击调整止盈止损">
                                 <div class="target-line" v-if="scope.row.stopProfitPrice !== null && scope.row.stopProfitPrice !== undefined"
                                      :title="stopProfitHint(scope.row)">
                                     <span class="target-tag is-profit">止盈</span>
                                     <span class="target-price">{{ money(scope.row.stopProfitPrice, 2) }}</span>
+                                    <span class="target-ratio" v-if="scope.row.stopProfitRatio !== null && scope.row.stopProfitRatio !== undefined">×{{ targetRatioText(scope.row.stopProfitRatio) }}</span>
                                     <span class="target-dist" :class="scope.row.stopProfitHit ? 'is-hit' : ''"
                                           v-if="scope.row.stopProfitDistance !== null && scope.row.stopProfitDistance !== undefined">
                                         {{ scope.row.stopProfitHit ? '已达' : distanceText(scope.row.stopProfitDistance) }}
                                     </span>
                                 </div>
+                                <div class="target-line"
+                                     v-if="(scope.row.stopProfitPrice === null || scope.row.stopProfitPrice === undefined) && scope.row.stopProfitRatio !== null && scope.row.stopProfitRatio !== undefined"
+                                     :title="stopProfitHint(scope.row)">
+                                    <span class="target-tag is-profit">止盈</span>
+                                    <span class="target-ratio">成本×{{ targetRatioText(scope.row.stopProfitRatio) }}</span>
+                                    <span class="target-dist" v-if="scope.row.stopProfitDistance !== null && scope.row.stopProfitDistance !== undefined">—</span>
+                                </div>
                                 <div class="target-line" v-if="scope.row.stopLossPrice !== null && scope.row.stopLossPrice !== undefined"
                                      :title="stopLossHint(scope.row)">
                                     <span class="target-tag is-loss">止损</span>
                                     <span class="target-price">{{ money(scope.row.stopLossPrice, 2) }}</span>
+                                    <span class="target-ratio" v-if="scope.row.stopLossRatio !== null && scope.row.stopLossRatio !== undefined">×{{ targetRatioText(scope.row.stopLossRatio) }}</span>
                                     <span class="target-dist" :class="scope.row.stopLossHit ? 'is-hit' : ''"
                                           v-if="scope.row.stopLossDistance !== null && scope.row.stopLossDistance !== undefined">
                                         {{ scope.row.stopLossHit ? '已达' : distanceText(scope.row.stopLossDistance) }}
                                     </span>
+                                </div>
+                                <div class="target-line"
+                                     v-if="(scope.row.stopLossPrice === null || scope.row.stopLossPrice === undefined) && scope.row.stopLossRatio !== null && scope.row.stopLossRatio !== undefined"
+                                     :title="stopLossHint(scope.row)">
+                                    <span class="target-tag is-loss">止损</span>
+                                    <span class="target-ratio">成本×{{ targetRatioText(scope.row.stopLossRatio) }}</span>
                                 </div>
                             </div>
                             <el-button v-else type="text" size="mini" class="target-set-btn"
                                        @click="openTargetsDialog(scope.row)">设置止盈止损</el-button>
                         </template>
                     </el-table-column>
-                    <el-table-column label="持仓" width="100" align="right">
+                    <el-table-column v-if="holdingStatus !== 'closed'" label="持仓" width="100" align="right">
                         <template slot-scope="scope">
                             <span>{{ scope.row.quantity ? money(scope.row.quantity, 0) : '—' }}</span>
                         </template>
                     </el-table-column>
-                    <el-table-column :label="costBasisLabel" width="110" align="right">
+                    <el-table-column v-if="holdingStatus !== 'closed'" :label="costBasisLabel" width="110" align="right">
                         <template slot-scope="scope">
                             <span v-if="scope.row.avgCost !== null && scope.row.avgCost !== undefined"
                                   class="cost-link" title="查看每笔交易后的成本变动" @click="openCostHistory(scope.row)">
@@ -677,20 +727,59 @@
                             <span v-else class="muted">—</span>
                         </template>
                     </el-table-column>
-                    <el-table-column label="持仓成本" width="130" align="right">
+                    <el-table-column v-if="holdingStatus !== 'closed'" label="持仓成本" width="130" align="right">
                         <template slot-scope="scope">{{ money(scope.row.costAmount) }}</template>
                     </el-table-column>
-                    <el-table-column label="市值" width="130" align="right">
+                    <el-table-column v-if="holdingStatus !== 'closed'" label="市值" width="130" align="right">
                         <template slot-scope="scope">
                             <span>{{ money(scope.row.marketValue) }}</span>
                             <i v-if="scope.row.priceMissing" class="el-icon-warning-outline price-warn" title="未填现价，按成本计"></i>
                         </template>
                     </el-table-column>
-                    <el-table-column label="浮动盈亏" width="130" align="right">
+                    <el-table-column v-if="holdingStatus !== 'closed'" label="浮动盈亏" width="130" align="right">
                         <template slot-scope="scope">
                             <span :class="pnlClass(scope.row.unrealizedPnl)">{{ signed(scope.row.unrealizedPnl) }}</span>
                         </template>
                     </el-table-column>
+
+                    <!-- ===== 已清仓专属列：清仓后才成立的持有周期与卖出回收指标 ===== -->
+                    <el-table-column v-if="holdingStatus === 'closed'" label="清仓日期" width="110" align="center">
+                        <template slot-scope="scope">
+                            <span v-if="scope.row.closedDate">{{ scope.row.closedDate }}</span>
+                            <span v-else class="muted">—</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column v-if="holdingStatus === 'closed'" label="持有天数" width="100" align="right">
+                        <template slot-scope="scope">
+                            <span :title="'首次买入 ' + (scope.row.firstBuyDate || '—') + ' → 清仓 ' + (scope.row.closedDate || '—')">
+                                {{ holdingDaysText(scope.row.holdingDays) }}
+                            </span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column v-if="holdingStatus === 'closed'" label="卖出均价" width="120" align="right">
+                        <template slot-scope="scope">
+                            <span v-if="scope.row.avgSellPrice !== null && scope.row.avgSellPrice !== undefined"
+                                  title="累计卖出金额 ÷ 累计卖出股数（未扣费用）">{{ money(scope.row.avgSellPrice, 4) }}</span>
+                            <span v-else class="muted">—</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column v-if="holdingStatus === 'closed'" label="累计买入" width="120" align="right">
+                        <template slot-scope="scope">
+                            <span :title="'买入花销（含费用）'">{{ money(scope.row.buyCash) }}</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column v-if="holdingStatus === 'closed'" label="累计卖出" width="120" align="right">
+                        <template slot-scope="scope">
+                            <span :title="'卖出回收（已扣费用）'">{{ money(scope.row.sellCash) }}</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column v-if="holdingStatus === 'closed'" label="净投入" width="120" align="right">
+                        <template slot-scope="scope">
+                            <span title="净投入 = 买入花销（含费用）− 卖出回收（已扣费用）">{{ money(scope.row.netInvest) }}</span>
+                        </template>
+                    </el-table-column>
+
+                    <!-- ===== 两段共用：盈亏与分红结果 ===== -->
                     <el-table-column label="已实现" width="120" align="right">
                         <template slot-scope="scope">
                             <span :class="pnlClass(scope.row.realizedPnl)">{{ signed(scope.row.realizedPnl) }}</span>
@@ -701,7 +790,7 @@
                             <span class="pos">{{ money(scope.row.dividendNet) }}</span>
                         </template>
                     </el-table-column>
-                    <el-table-column label="分红回本" width="150" align="right">
+                    <el-table-column v-if="holdingStatus !== 'closed'" label="分红回本" width="150" align="right">
                         <template slot-scope="scope">
                             <div v-if="scope.row.dividendPayback !== null && scope.row.dividendPayback !== undefined"
                                  class="payback-cell" :title="paybackHint(scope.row)">
@@ -715,7 +804,7 @@
                             <span v-else class="muted" title="净投入 = 买入花销（含费用）− 卖出回收（已扣费用）">—</span>
                         </template>
                     </el-table-column>
-                    <el-table-column label="年分红(预估)" width="130" align="right">
+                    <el-table-column v-if="holdingStatus !== 'closed'" label="年分红(预估)" width="130" align="right">
                         <template slot-scope="scope">
                             <span v-if="forecastById[scope.row.id] && forecastById[scope.row.id].annualDividend > 0"
                                   class="pos" :title="'每股 ' + money(forecastById[scope.row.id].dps, 4) + '，来源：'
@@ -723,6 +812,12 @@
                                 {{ money(forecastById[scope.row.id].annualDividend) }}
                             </span>
                             <span v-else class="muted" title="编辑股票填「预估每股年度分红」，或先记一笔分红">—</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column v-if="holdingStatus === 'closed'" label="交易税费" width="120" align="right">
+                        <template slot-scope="scope">
+                            <span :title="'佣金 ' + money(scope.row.commissionTotal) + ' · 印花税 ' + money(scope.row.stampTaxTotal)
+                                    + ' · 过户费 ' + money(scope.row.otherFeeTotal)">{{ money(scope.row.feeTotal) }}</span>
                         </template>
                     </el-table-column>
                     <el-table-column label="累计盈亏" width="130" align="right">
@@ -768,34 +863,67 @@
 
                 <el-card v-if="activeStock" shadow="never" class="detail-card">
                     <div class="detail-stats">
-                        <div class="detail-stat">
-                            <span class="detail-label">现价</span>
-                            <el-input v-model="activeStock.currentPrice" size="mini" class="price-input"
-                                      :disabled="!activeStock.hasOpenPosition"
-                                      @change="savePrice(activeStock)" placeholder="自动获取"></el-input>
-                        </div>
-                        <div class="detail-stat">
-                            <span class="detail-label">持仓</span>
-                            <span class="detail-value">{{ activeStock.quantity ? money(activeStock.quantity, 0) : '—' }}</span>
-                        </div>
-                        <div class="detail-stat">
-                            <span class="detail-label">{{ costBasisLabel }}</span>
-                            <span class="detail-value cost-link" v-if="activeStock.avgCost !== null && activeStock.avgCost !== undefined"
-                                  title="查看每笔交易后的成本变动" @click="openCostHistory(activeStock)">{{ money(activeStock.avgCost, 4) }}<i class="el-icon-data-line cost-link-icon"></i></span>
-                            <span class="detail-value" v-else>—</span>
-                        </div>
-                        <div class="detail-stat">
-                            <span class="detail-label">持仓成本</span>
-                            <span class="detail-value">{{ money(activeStock.costAmount) }}</span>
-                        </div>
-                        <div class="detail-stat">
-                            <span class="detail-label">市值</span>
-                            <span class="detail-value">{{ money(activeStock.marketValue) }}</span>
-                        </div>
-                        <div class="detail-stat">
-                            <span class="detail-label">浮动盈亏</span>
-                            <span class="detail-value" :class="pnlClass(activeStock.unrealizedPnl)">{{ signed(activeStock.unrealizedPnl) }}</span>
-                        </div>
+                        <!-- ===== 持仓中专属指标 ===== -->
+                        <template v-if="activeStock.hasOpenPosition">
+                            <div class="detail-stat">
+                                <span class="detail-label">现价</span>
+                                <el-input v-model="activeStock.currentPrice" size="mini" class="price-input"
+                                          :disabled="!activeStock.hasOpenPosition"
+                                          @change="savePrice(activeStock)" placeholder="自动获取"></el-input>
+                            </div>
+                            <div class="detail-stat">
+                                <span class="detail-label">持仓</span>
+                                <span class="detail-value">{{ activeStock.quantity ? money(activeStock.quantity, 0) : '—' }}</span>
+                            </div>
+                            <div class="detail-stat">
+                                <span class="detail-label">{{ costBasisLabel }}</span>
+                                <span class="detail-value cost-link" v-if="activeStock.avgCost !== null && activeStock.avgCost !== undefined"
+                                      title="查看每笔交易后的成本变动" @click="openCostHistory(activeStock)">{{ money(activeStock.avgCost, 4) }}<i class="el-icon-data-line cost-link-icon"></i></span>
+                                <span class="detail-value" v-else>—</span>
+                            </div>
+                            <div class="detail-stat">
+                                <span class="detail-label">持仓成本</span>
+                                <span class="detail-value">{{ money(activeStock.costAmount) }}</span>
+                            </div>
+                            <div class="detail-stat">
+                                <span class="detail-label">市值</span>
+                                <span class="detail-value">{{ money(activeStock.marketValue) }}</span>
+                            </div>
+                            <div class="detail-stat">
+                                <span class="detail-label">浮动盈亏</span>
+                                <span class="detail-value" :class="pnlClass(activeStock.unrealizedPnl)">{{ signed(activeStock.unrealizedPnl) }}</span>
+                            </div>
+                        </template>
+
+                        <!-- ===== 已清仓专属指标 ===== -->
+                        <template v-if="!activeStock.hasOpenPosition">
+                            <div class="detail-stat">
+                                <span class="detail-label">清仓日期</span>
+                                <span class="detail-value">{{ activeStock.closedDate || '—' }}</span>
+                            </div>
+                            <div class="detail-stat" :title="'首次买入 ' + (activeStock.firstBuyDate || '—') + ' → 清仓 ' + (activeStock.closedDate || '—')">
+                                <span class="detail-label">持有天数</span>
+                                <span class="detail-value">{{ holdingDaysText(activeStock.holdingDays) }}</span>
+                            </div>
+                            <div class="detail-stat" title="累计卖出金额 ÷ 累计卖出股数（未扣费用）">
+                                <span class="detail-label">卖出均价</span>
+                                <span class="detail-value">{{ money(activeStock.avgSellPrice, 4) }}</span>
+                            </div>
+                            <div class="detail-stat" title="买入花销（含费用）">
+                                <span class="detail-label">累计买入</span>
+                                <span class="detail-value">{{ money(activeStock.buyCash) }}</span>
+                            </div>
+                            <div class="detail-stat" title="卖出回收（已扣费用）">
+                                <span class="detail-label">累计卖出</span>
+                                <span class="detail-value">{{ money(activeStock.sellCash) }}</span>
+                            </div>
+                            <div class="detail-stat" title="净投入 = 买入花销（含费用）− 卖出回收（已扣费用）">
+                                <span class="detail-label">净投入</span>
+                                <span class="detail-value">{{ money(activeStock.netInvest) }}</span>
+                            </div>
+                        </template>
+
+                        <!-- ===== 两段共用：盈亏与分红结果 ===== -->
                         <div class="detail-stat">
                             <span class="detail-label">已实现</span>
                             <span class="detail-value" :class="pnlClass(activeStock.realizedPnl)">{{ signed(activeStock.realizedPnl) }}</span>
@@ -804,11 +932,12 @@
                             <span class="detail-label">分红净额</span>
                             <span class="detail-value pos">{{ money(activeStock.dividendNet) }}</span>
                         </div>
-                        <div class="detail-stat" :title="'净投入 = 买入花销（含费用）− 卖出回收（已扣费用）'">
+                        <div class="detail-stat" v-if="activeStock.hasOpenPosition"
+                             :title="'净投入 = 买入花销（含费用）− 卖出回收（已扣费用）'">
                             <span class="detail-label">净投入</span>
                             <span class="detail-value">{{ money(activeStock.netInvest) }}</span>
                         </div>
-                        <div class="detail-stat" :title="paybackHint(activeStock)">
+                        <div class="detail-stat" v-if="activeStock.hasOpenPosition" :title="paybackHint(activeStock)">
                             <span class="detail-label">分红回本</span>
                             <div class="detail-value" v-if="activeStock.dividendPayback !== null && activeStock.dividendPayback !== undefined">
                                 <b class="pos">{{ paybackPct(activeStock.dividendPayback) }}</b>
@@ -839,11 +968,11 @@
                     </div>
                     <div class="toolbar detail-toolbar">
                         <el-button type="primary" size="small" icon="el-icon-plus" @click="openTradeDialog(null, activeStockId, 'buy')">买入</el-button>
-                        <el-button size="small" icon="el-icon-minus" @click="openTradeDialog(null, activeStockId, 'sell')">卖出</el-button>
+                        <el-button v-if="activeStock.hasOpenPosition" size="small" icon="el-icon-minus" @click="openTradeDialog(null, activeStockId, 'sell')">卖出</el-button>
                         <el-button size="small" icon="el-icon-coin" @click="openDividendDialog(null, activeStock)">登记分红</el-button>
                         <el-button size="small" icon="el-icon-edit" @click="openStockDialog(activeStock)">编辑股票</el-button>
-                        <el-button size="small" icon="el-icon-refresh" :loading="priceRefreshing" @click="refreshPrices()">刷新现价</el-button>
-                        <el-button size="small" icon="el-icon-cpu" @click="openSimulateDialog('buy')">模拟加减仓</el-button>
+                        <el-button v-if="activeStock.hasOpenPosition" size="small" icon="el-icon-refresh" :loading="priceRefreshing" @click="refreshPrices()">刷新现价</el-button>
+                        <el-button v-if="activeStock.hasOpenPosition" size="small" icon="el-icon-cpu" @click="openSimulateDialog('buy')">模拟加减仓</el-button>
                     </div>
                 </el-card>
 
@@ -1451,20 +1580,54 @@
     </el-dialog>
 
     <!-- 止盈止损对话框 -->
-    <el-dialog title="止盈止损" :visible.sync="targetsDialogVisible" width="400px" append-to-body
+    <el-dialog title="止盈止损" :visible.sync="targetsDialogVisible" width="420px" append-to-body
                :close-on-click-modal="false">
-        <el-form label-width="80px" size="small" @submit.native.prevent>
-            <el-form-item label="止盈价">
-                <el-input-number v-model="targetsForm.stopProfitPrice" :min="0" :precision="4" :step="0.01"
-                                 controls-position="right" placeholder="留空表示不提醒" style="width: 100%"></el-input-number>
+        <el-form label-width="56px" size="small" @submit.native.prevent>
+            <el-form-item label="止盈">
+                <div class="targets-side">
+                    <el-radio-group v-model="targetsForm.stopProfitMode" size="mini" class="targets-mode-switch">
+                        <el-radio-button label="price">固定金额</el-radio-button>
+                        <el-radio-button label="ratio">成本比例</el-radio-button>
+                    </el-radio-group>
+                    <el-input-number v-if="targetsForm.stopProfitMode !== 'ratio'"
+                                     v-model="targetsForm.stopProfitPrice" :min="0" :precision="4" :step="0.01"
+                                     controls-position="right" placeholder="留空表示不提醒"
+                                     style="width: 100%"></el-input-number>
+                    <div v-else class="targets-ratio-row">
+                        <span class="targets-ratio-prefix">成本 ×</span>
+                        <el-input-number v-model="targetsForm.stopProfitRatio" :min="0" :precision="4" :step="0.01"
+                                         controls-position="right" placeholder="如 1.025"
+                                         class="targets-ratio-input"></el-input-number>
+                    </div>
+                    <div class="muted targets-ratio-preview" v-if="targetRatioPreview({ modeField: 'stopProfitMode', ratioField: 'stopProfitRatio' })">
+                        {{ targetRatioPreview({ modeField: 'stopProfitMode', ratioField: 'stopProfitRatio' }) }}
+                    </div>
+                </div>
             </el-form-item>
-            <el-form-item label="止损价">
-                <el-input-number v-model="targetsForm.stopLossPrice" :min="0" :precision="4" :step="0.01"
-                                 controls-position="right" placeholder="留空表示不提醒" style="width: 100%"></el-input-number>
+            <el-form-item label="止损">
+                <div class="targets-side">
+                    <el-radio-group v-model="targetsForm.stopLossMode" size="mini" class="targets-mode-switch">
+                        <el-radio-button label="price">固定金额</el-radio-button>
+                        <el-radio-button label="ratio">成本比例</el-radio-button>
+                    </el-radio-group>
+                    <el-input-number v-if="targetsForm.stopLossMode !== 'ratio'"
+                                     v-model="targetsForm.stopLossPrice" :min="0" :precision="4" :step="0.01"
+                                     controls-position="right" placeholder="留空表示不提醒"
+                                     style="width: 100%"></el-input-number>
+                    <div v-else class="targets-ratio-row">
+                        <span class="targets-ratio-prefix">成本 ×</span>
+                        <el-input-number v-model="targetsForm.stopLossRatio" :min="0" :precision="4" :step="0.01"
+                                         controls-position="right" placeholder="如 0.92"
+                                         class="targets-ratio-input"></el-input-number>
+                    </div>
+                    <div class="muted targets-ratio-preview" v-if="targetRatioPreview({ modeField: 'stopLossMode', ratioField: 'stopLossRatio' })">
+                        {{ targetRatioPreview({ modeField: 'stopLossMode', ratioField: 'stopLossRatio' }) }}
+                    </div>
+                </div>
             </el-form-item>
         </el-form>
         <div class="muted annual-target-tip">
-            现价达到止盈价或跌破止损价时在「持有」页提醒，并在持仓表显示距触发涨跌幅。只做提醒，不影响盈亏与成本核算。
+            每侧可选固定金额，或按分红摊薄每股成本的比例（如止盈 1.025、止损 0.92）换算成目标价，二选一。现价达到止盈价或跌破止损价时在「持有」页提醒，并在持仓表显示距触发涨跌幅。留空或填 0 表示不提醒；只做提醒，不影响盈亏与成本核算。
         </div>
         <span slot="footer">
             <el-button size="small" @click="targetsDialogVisible = false">取消</el-button>
@@ -1552,17 +1715,51 @@
                                  style="width: 100%"></el-input-number>
                 <div class="muted quote-tip">预估每股年度分红（原币种）。留空时用近 12 个月实收分红 ÷ 持仓股数推算</div>
             </el-form-item>
-            <el-form-item label="止盈价">
-                <el-input-number v-model="stockForm.stopProfitPrice" :min="0" :precision="4" :step="0.01"
-                                 controls-position="right" placeholder="留空表示不提醒"
-                                 style="width: 100%"></el-input-number>
-                <div class="muted quote-tip">现价达到该价位时在「持有」页提示，只做提醒不参与盈亏核算</div>
+            <el-form-item label="止盈">
+                <div class="targets-side">
+                    <el-radio-group v-model="stockForm.stopProfitMode" size="mini" class="targets-mode-switch">
+                        <el-radio-button label="price">固定金额</el-radio-button>
+                        <el-radio-button label="ratio">成本比例</el-radio-button>
+                    </el-radio-group>
+                    <el-input-number v-if="stockForm.stopProfitMode !== 'ratio'"
+                                     v-model="stockForm.stopProfitPrice" :min="0" :precision="4" :step="0.01"
+                                     controls-position="right" placeholder="留空表示不提醒"
+                                     style="width: 100%"></el-input-number>
+                    <div v-else class="targets-ratio-row">
+                        <span class="targets-ratio-prefix">成本 ×</span>
+                        <el-input-number v-model="stockForm.stopProfitRatio" :min="0" :precision="4" :step="0.01"
+                                         controls-position="right" placeholder="如 1.025"
+                                         class="targets-ratio-input"></el-input-number>
+                    </div>
+                    <div class="muted targets-ratio-preview" v-if="targetRatioPreview({ form: 'stock', modeField: 'stopProfitMode', ratioField: 'stopProfitRatio' })">
+                        {{ targetRatioPreview({ form: 'stock', modeField: 'stopProfitMode', ratioField: 'stopProfitRatio' }) }}
+                    </div>
+                    <div class="muted quote-tip" v-if="stockForm.stopProfitMode === 'ratio'">按分红摊薄每股成本 × 比例换算止盈价（如 1.025），无持仓成本时暂不换算</div>
+                    <div class="muted quote-tip" v-else>现价达到该价位时在「持有」页提示，只做提醒不参与盈亏核算</div>
+                </div>
             </el-form-item>
-            <el-form-item label="止损价">
-                <el-input-number v-model="stockForm.stopLossPrice" :min="0" :precision="4" :step="0.01"
-                                 controls-position="right" placeholder="留空表示不提醒"
-                                 style="width: 100%"></el-input-number>
-                <div class="muted quote-tip">现价跌破该价位时在「持有」页提示，只做提醒不参与盈亏核算</div>
+            <el-form-item label="止损">
+                <div class="targets-side">
+                    <el-radio-group v-model="stockForm.stopLossMode" size="mini" class="targets-mode-switch">
+                        <el-radio-button label="price">固定金额</el-radio-button>
+                        <el-radio-button label="ratio">成本比例</el-radio-button>
+                    </el-radio-group>
+                    <el-input-number v-if="stockForm.stopLossMode !== 'ratio'"
+                                     v-model="stockForm.stopLossPrice" :min="0" :precision="4" :step="0.01"
+                                     controls-position="right" placeholder="留空表示不提醒"
+                                     style="width: 100%"></el-input-number>
+                    <div v-else class="targets-ratio-row">
+                        <span class="targets-ratio-prefix">成本 ×</span>
+                        <el-input-number v-model="stockForm.stopLossRatio" :min="0" :precision="4" :step="0.01"
+                                         controls-position="right" placeholder="如 0.92"
+                                         class="targets-ratio-input"></el-input-number>
+                    </div>
+                    <div class="muted targets-ratio-preview" v-if="targetRatioPreview({ form: 'stock', modeField: 'stopLossMode', ratioField: 'stopLossRatio' })">
+                        {{ targetRatioPreview({ form: 'stock', modeField: 'stopLossMode', ratioField: 'stopLossRatio' }) }}
+                    </div>
+                    <div class="muted quote-tip" v-if="stockForm.stopLossMode === 'ratio'">按分红摊薄每股成本 × 比例换算止损价（如 0.92），无持仓成本时暂不换算</div>
+                    <div class="muted quote-tip" v-else>现价跌破该价位时在「持有」页提示，只做提醒不参与盈亏核算</div>
+                </div>
             </el-form-item>
             <el-form-item label="备注">
                 <el-input v-model="stockForm.note" type="textarea" :rows="2" maxlength="500" show-word-limit></el-input>

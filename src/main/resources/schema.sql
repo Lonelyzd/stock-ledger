@@ -25,6 +25,10 @@ CREATE TABLE IF NOT EXISTS stocks (
     -- 止盈价 / 止损价（原币种），可空；只做持仓列表触发提示，不影响盈亏核算
     stop_profit_price REAL,
     stop_loss_price   REAL,
+    -- 止盈 / 止损比例（按分红摊薄每股成本的倍数，如 1.025 / 0.92），可空；
+    -- 每侧与固定金额二选一，非空时目标价 = 分红摊薄每股成本 × 比例
+    stop_profit_ratio REAL,
+    stop_loss_ratio   REAL,
     created_at    TEXT    NOT NULL,
     UNIQUE (user_id, code, market)
 );

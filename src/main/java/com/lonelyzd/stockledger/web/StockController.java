@@ -135,11 +135,16 @@ public class StockController {
         return Map.of("ok", true);
     }
 
-    /** 持仓列表里快速设置止盈 / 止损价，body 为 {"stopProfitPrice": 10.5, "stopLossPrice": 8}，传空或 0 表示清除 */
+    /**
+     * 持仓列表里快速设置止盈 / 止损，body 为 {"stopProfitPrice": 10.5, "stopLossPrice": 8,
+     * "stopProfitRatio": 1.025, "stopLossRatio": 0.92}；每侧固定价与比例二选一，比例非空非 0 时以比例为准；
+     * 传空或 0 表示清除该侧配置。
+     */
     @PatchMapping("/{id}/targets")
     public Map<String, Object> updateTargets(@RequestAttribute("userId") long userId, @PathVariable long id,
                                              @Valid @RequestBody StockTargetsRequest request) {
-        service.updateStockTargets(userId, id, request.stopProfitPrice(), request.stopLossPrice());
+        service.updateStockTargets(userId, id, request.stopProfitPrice(), request.stopLossPrice(),
+                request.stopProfitRatio(), request.stopLossRatio());
         return Map.of("ok", true);
     }
 

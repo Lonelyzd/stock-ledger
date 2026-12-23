@@ -9,8 +9,10 @@ import java.util.List;
  * <ul>
  *   <li>{@code currentYield}：当前股息率（%），现价与 DPS 均有效时才有值；</li>
  *   <li>{@code buyTargetPrice / sellTargetPrice}：按目标模式换算后的生效目标价；</li>
- *   <li>{@code buyGap / buyGapPct}：距买入目标价还差多少（目标价 − 现价，负数表示已跌破目标价）；</li>
- *   <li>{@code sellGap / sellGapPct}：距卖出目标价还差多少（目标价 − 现价，正数表示还有上涨空间）；</li>
+ *   <li>{@code buyGap / buyGapPct}：距买入目标价还差多少（目标价 − 现价）；大于或等于 0 表示现价已跌到
+ *       或低于目标买入价（已到价），小于 0 表示现价仍高于目标买入价（还差）；</li>
+ *   <li>{@code sellGap / sellGapPct}：距卖出目标价还差多少（目标价 − 现价）；小于或等于 0 表示现价已涨到
+ *       或高于目标卖出价（已到价），大于 0 表示还有上涨空间；</li>
  *   <li>{@code valuationPercentile / valuationLow / valuationHigh / valuationDays}：估值水位，
  *       近 252 个交易日收盘价区间中的位置（0=最低，100=最高），数据不足为 null；</li>
  *   <li>{@code gridSource / gridTiers / gridAction / gridLabel / gridTierYield}：生效的股息率网格

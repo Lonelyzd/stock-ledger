@@ -27,7 +27,7 @@ AIGC:
 ## 功能
 
 - **多账户**：注册 / 登录，每个账户只能看到自己的股票、交易与分红，数据按 `user_id` 隔离。
-- **持仓管理**：记录股票代码、名称、市场、币种、当前价，现价支持表格内直接改。
+- **持仓管理**：记录股票代码、名称、市场、币种、当前价，现价支持表格内直接改；持有页按「持仓中 / 已清仓」分段展示，已清仓股票单独列出不混排（见下文「持有页：持仓中 / 已清仓分段」）。
 - **现价自动获取**：添加股票时自动拉取现价，持仓页支持一键批量刷新，也支持页面加载时静默刷新（见下文「现价自动获取」）。
 - **代码联想**：添加股票时输入代码 / 名称 / 拼音首字母，自动带出对应代码、名称、市场与币种（见下文「代码 / 名称自动补全」）。
 - **持仓标签**：给股票打自定义标签（如 白酒 / 新能源 / 长期持有），持仓页按标签筛选，点表格里的标签即可切换（见下文「持仓标签」）。
@@ -49,7 +49,7 @@ AIGC:
 - **数据导出**：JSON 全量备份（可回导）、交易 CSV、分红 CSV。
 - **离线可用**：Vue 与 Element UI 静态资源随包内置，不依赖 CDN。
 - **单文件存储**：SQLite，备份就是拷一个 `.db` 文件。
-- **心选（自选列表）**：只跟踪现价、不记成本的观察池，支持代码 / 名称联想添加、现价批量刷新、表格内改价（含当日日期）、分组管理、目标价双模式（按目标价 / 按目标股息率）与目标变更留痕、股息率网格（全局模板 + 单股专属，高息区标买入、低息区标卖出）、估值水位计、只需一眼看「还差多少到目标价」、分批建仓规划（计划总投入 + 最多 20 批触发价与执行进度），并可一键「转记持仓」把现价带入持仓表单；代码 + 市场唯一，跨市场可并存（见下文「心选与移动端导航」）。
+- **心选（自选列表）**：只跟踪现价、不记成本的观察池，支持代码 / 名称联想添加、现价批量刷新、表格内改价（含当日日期）、分组管理、目标价双模式（按目标价 / 按目标股息率）与目标变更留痕、股息率网格（全局模板 + 单股专属，高息区标买入、低息区标卖出）、估值水位计、只需一眼看「还差多少到目标价」，当现价跌到或低于目标买入价时顶部「买入到价提醒」条与整行红底高亮、现价仍高于目标但差距在 3% 以内的「临近」整行橙底提示（到价 / 临近条目自动排在表格最前）、分批建仓规划（计划总投入 + 最多 20 批触发价与执行进度），并可一键「转记持仓」把现价带入持仓表单；代码 + 市场唯一，跨市场可并存（见下文「心选与移动端导航」）。
 - **移动优先卡片化界面**：橙色主题（主色 `#FF6B35`），底部固定毛玻璃四 Tab 导航 —— 心选 / 持有 / 罐罐 / 我的；桌面端保留左侧栏与宽表布局，窄屏自动切卡片列表（见下文「心选与移动端导航」）。
 
 ## 技术栈
@@ -128,6 +128,8 @@ java -jar target/stock-ledger.jar
 
 带账户的上一版本库（有 `user_id`、无 `tags`）升级时同样免手工操作：`SchemaMigration` 检测到缺少 `tags` 列会自动 `ALTER TABLE stocks ADD COLUMN tags`，原有股票全部保留，标签为空。
 
+更早的带账户库（缺 `stop_profit_ratio / stop_loss_ratio` 等止盈止损列）启动时同样由 `SchemaMigration` 幂等补列，原有固定止盈止损价保留，比例为空。
+
 `user_settings` 表同样免手工迁移：新库由 `schema.sql` 直接建成为 `(user_id, market)` 唯一；老库若还是「每账户一套费率」的旧结构（没有 `market` 列），`SchemaMigration` 会在启动时重建该表，把旧记录整体归入 `A股`，其余市场回落到各自默认值。迁移幂等，重复启动不会重复执行。
 
 未配置过任何费率的账户一律按市场默认值计算：A 股佣金万 2.5、印花税 0.05%、过户费万 0.1、最低佣金 5 元；**ETF / 场内基金归入「基金」市场，默认免印花税、免过户费**，只有佣金；港股印花税双向 0.1%；美股 / 可转债默认免印花税与过户费。任一市场未单独配置时，该市场的交易都会回落到该市场的默认值，不会串用 A 股费率。
@@ -195,9 +197,27 @@ java -jar target/stock-ledger.jar
 - 校验：`StockRequest.tags` 限制最多 8 个、单个不超过 16 字符，超出返回 `400`；同时兼容缺省（不传即视为清空）。
 - 备份：`/api/export/json` 的 `stocks[].tags` 为数组，`/api/import` 原样回导，旧备份没有该字段时按空处理。
 
+## 持有页：持仓中 / 已清仓分段
+
+持有页（底部 Tab「持有」）的表头右侧有「持仓中 / 已清仓」分段切换，按 `StockMetrics.hasOpenPosition`（持仓数量 > 0）把股票分成两段独立展示，**两段永不混排**，默认停留在「持仓中」。
+
+- **分段切换**：两个按钮各自带当前只数徽标（`openStockCount / closedStockCount`），切换即更换表格数据源（`visibleStocks`）并重算表格布局。
+- **筛选候选按段聚合**：标签、分组、市场三个下拉（`holdingTagOptions / holdingGroupOptions / holdingMarketOptions`）只列出当前段实际存在的候选——标签按出现次数降序、空分组归「未分组」、空市场归「未分类」且均排最后，避免出现只在另一段存在的分组 / 市场导致筛出空表。
+- **切段清理**：从一段切到另一段时，若已选的分组 / 市场 / 标签在目标段不存在会被自动剔除（`switchHoldingStatus`）；工具栏提示与「已筛选：显示 N / M 只」的分母（`holdingTotal`）随段切换，空表文案按段区分（`holdingEmptyText`）。
+- **看板口径**：后端口径同样按在持仓统计 —— `DividendAnalyticsService` 的 `computeForecast`、`groupsFrom`、`marketsFrom` 跳过已清仓股票（只清仓股票的市场 / 分组不再出现在分布卡片里、不计入「N 只」），`knownGroups / knownMarkets` 仍保留其名称作为候选；`PortfolioResponse.summary.stockCount` 仍含全部股票，`positionCount` 为在持仓只数。
+- **清仓段隐藏非适用内容**：「已清仓」分段下不显示止盈止损提醒条与「收息概览」看板（已清仓股票没有止盈止损距离、不产生未来分红），分红日历与「全部流水」不受分段影响，历史分红照常可查。
+- **行内表现**：持仓表股票列与单股明细顶部保留 `已清仓` 标签（清仓段表格行内不再重复显示该标签），现价输入框对已清仓股票禁用，止盈止损提醒条（`targetAlerts`）跳过已清仓股票。
+- **两段指标不同**（`StockMetrics` 新增字段 `firstBuyDate / closedDate / holdingDays / avgSellPrice`）：
+  - **持仓中**列：股票 / 标签 / 分组 / 现价 / 止盈止损 / 持仓 / 成本口径（`costBasisLabel`，点开每股成本变动）/ 持仓成本 / 市值 / 浮动盈亏 / 已实现 / 分红净额 / 分红回本 / 年分红(预估) / 累计盈亏 / 收益率 / 操作。
+  - **已清仓**列：股票 / 标签 / 分组 / **清仓日期**（`closedDate`，最后一笔把持仓卖到 0 的成交日）/ **持有天数**（`holdingDays`，清仓日期 − 首次买入日期 `firstBuyDate` 的自然日，悬浮显示首买 → 清仓）/ **卖出均价**（`avgSellPrice`，Σ卖出金额 ÷ Σ卖出股数，未扣费用，4 位小数）/ **累计买入**（`buyCash`，含费用）/ **累计卖出**（`sellCash`，已扣费用）/ **净投入**（`netInvest`）/ 已实现 / 分红净额 / **交易税费**（`feeTotal`，悬浮显示佣金 / 印花税 / 过户费）/ 累计盈亏 / 收益率 / 操作。现价、止盈止损、持仓、成本口径、持仓成本、市值、浮动盈亏、分红回本、年分红(预估) 这些只在持仓才有意义的列在清仓段不展示（换列用 `<el-table :key="'holdings-' + holdingStatus">` 触发重渲染并 `relayoutTables()`）。复仓（清仓后再买入）时 `closedDate` 重新置空，回到持仓口径。
+  - **单股明细页**同理：`activeStock.hasOpenPosition` 为真时统计块展示现价 / 持仓 / 成本口径 / 持仓成本 / 市值 / 浮动盈亏 / 已实现 / 分红净额 / 净投入 / 分红回本 / 累计盈亏 / 收益率 / 交易税费 / 分红税；已清仓时改为 清仓日期 / 持有天数 / 卖出均价 / 累计买入 / 累计卖出 / 净投入 / 已实现 / 分红净额 / 累计盈亏 / 收益率 / 交易税费 / 分红税，工具条隐藏「卖出 / 刷新现价 / 模拟加减仓」（保留买入 / 登记分红 / 编辑股票，便于重新建仓）。
+- **窄屏**：≤ 768px 下状态分段独占一行、两段等宽居中（样式见 `style.css` `.status-switch`）。
+
 ## 分红看板
 
 持仓页顶部一排三张卡片，数据来自一次 `GET /api/dividends/dashboard`（一次装配持仓、分红、目标，避免前端连打三次接口）。
+
+> 看板口径：年度分红测算、分红覆盖、持仓分组与市场分布**只统计在持仓股票**（`hasOpenPosition = true`）；已清仓股票不产生未来分红，不进入测算明细与分组 / 市场分布。12 个月收息柱状图按历史分红记录统计，已清仓股票当年已发生的分红仍照常入账。
 
 **1. 年度分红测算**
 
@@ -241,17 +261,21 @@ java -jar target/stock-ledger.jar
 - 每条给出 `month(1..12) / label("1月") / receivedNet / pendingNet / count / pendingCount`：到账日 ≤ 今天计入「已到账」，晚于今天计入「待发放」，两者在柱子上分段堆叠（已到账实心、待发放浅色），鼠标悬停显示金额；高度按全年单月最高值归一化。
 - 当前月份高亮标注，柱子下方给出月份简称。
 
-**3. 止盈止损**（`stocks.stop_profit_price / stop_loss_price`，指标里的 `stopProfitPrice / stopLossPrice / stopProfitDistance / stopLossDistance / stopProfitHit / stopLossHit`）
+**3. 止盈止损**（`stocks.stop_profit_price / stop_loss_price / stop_profit_ratio / stop_loss_ratio`，指标里的 `stopProfitPrice / stopLossPrice / stopProfitRatio / stopLossRatio / dilutedDividendCost / stopProfitDistance / stopLossDistance / stopProfitHit / stopLossHit`）
 
-- 写入：`POST /api/stocks`、`PUT /api/stocks/{id}` 可带两个价格；持仓表「止盈止损」列的「设置止盈止损」或提醒条打开弹窗，走独立接口 `PATCH /api/stocks/{id}/targets`（只改这两列，不动其它字段）；股票弹窗里也新增了「止盈价」「止损价」两个输入。
-- 口径：`0` 归为 `null`（表示未设置该侧），负数返回 `400 "止盈止损价不能为负"`；距离 = (目标价 − 现价) ÷ 现价，止盈为正、止损为负，保留 6 位；仅当持仓数量 > 0 且现价 > 0 时计算距离与命中，空仓时距离为 `null`、命中为 `false`。
+- **每侧二选一**：可选**固定金额**（`stopProfitPrice / stopLossPrice`，原币种）或**成本比例**（`stopProfitRatio / stopLossRatio`，按「分红摊薄每股成本」的倍数，如止盈 `1.025`、止损 `0.92`）。同侧同时传固定价与比例时以比例为准并清空固定价；传 `null` 或 `0` 表示清除该侧。旧 4 参入口只写固定价，传 `null` 比例会清除已有比例。
+- **比例口径固定为「分红摊薄每股成本」**（与用户 `user_prefs.cost_basis` 偏好解耦）：`(累计买入支出含费 − 累计卖出净收入 − 累计分红净额) ÷ 持股数`，4 位 `HALF_UP`，可为负；仅持仓中（`quantity > 0`）有值，空仓为 `null`。
+- **生效目标价**：比例模式为 `分红摊薄每股成本 × 比例`（4 位 `HALF_UP`），缺成本（空仓）时生效价为 `null`；`StockMetrics.stopProfitPrice / stopLossPrice` 始终是生效目标价，另回传 `stopProfitRatio / stopLossRatio / dilutedDividendCost` 供前端标注来源（如 `（成本×1.025）`）与弹窗预览。
+- 写入：`POST /api/stocks`、`PUT /api/stocks/{id}` 可带两个价格与两个比例；持仓表「止盈止损」列的「设置止盈止损」或提醒条打开弹窗，走独立接口 `PATCH /api/stocks/{id}/targets`（只改止盈止损四列，不动其它字段）；止盈止损弹窗与股票弹窗里每侧都可在「固定金额 / 成本比例」间切换，比例模式显示换算预览「分红摊薄成本 X × 比例 ≈ 价格」，无持仓成本时提示暂不换算。
+- 校验：比例负数返回 `400 "止盈比例不能为负" / "止损比例不能为负"`，固定价负数返回 `400 "止盈止损价不能为负"`；`0` 归为 `null`（未设置 / 清除该侧）。距离 = (生效目标价 − 现价) ÷ 现价，止盈为正、止损为负，保留 6 位；仅当持仓数量 > 0 且现价 > 0 时计算距离与命中，空仓时距离为 `null`、命中为 `false`（比例配置仍保留）。
 - 命中：`stopProfitHit = 现价 ≥ 止盈价`，`stopLossHit = 现价 ≤ 止损价`。
-- 提醒条：未筛选时列出**已触及**或**距触发 ≤ 3%** 的持仓（`targetAlerts`），点击可直接打开该股的止盈止损弹窗；表格单元格分两行展示止盈 / 止损价与距触发百分比，命中时标签高亮。
+- 提醒条：未筛选时列出**已触及**或**距触发 ≤ 3%** 的持仓（`targetAlerts`），比例模式的提示文案带来源后缀如「止盈价 10.25（成本×1.025）」，点击可直接打开该股的止盈止损弹窗；表格单元格分两行展示止盈 / 止损价、比例标注（`×1.025`）与距触发百分比，命中时标签高亮；仅有比例而无成本（如清仓）时显示「成本×比例」占位。
+- 备份：JSON 导出 / 导入携带 `stopProfitRatio / stopLossRatio`，旧备份缺字段按空处理。
 - 账户隔离：`updateStockTargets` 先按 `(user_id, id)` 校验股票归属，跨账户修改返回 `404`。
 
 **4. 市场分布与市场筛选**（`dashboard.markets`，即 `HoldingsMarketResponse`）
 
-- 按 `stocks.market` 归并，空市场归入「未分类」并排在最后；每个市场给出股票数，以及按币种的市值、成本、累计盈亏、年分红（不做汇率折算），另返回 `knownMarkets`（不含未分类）与 `unclassifiedLabel = "未分类"`。
+- 按 `stocks.market` 归并，空市场归入「未分类」并排在最后；每个市场给出股票数，以及按币种的市值、成本、累计盈亏、年分红（不做汇率折算），另返回 `knownMarkets`（不含未分类）与 `unclassifiedLabel = "未分类"`；只统计在持仓股票（见上「持有页：持仓中 / 已清仓分段」）。
 - 看板卡片的「市场」chip 点击即按该市场筛选持仓表（与标签、分组筛选为**与**关系），工具栏下拉同步可单独切换，多个条件生效时提示「已筛选：显示 N / M 只」+ 一键「清空筛选」。
 
 **5. 布局与响应**
@@ -418,7 +442,8 @@ java -jar target/stock-ledger.jar
 - **目标价双模式**：每条心选可设 `targetMode`：
   - `price`（按目标价）：直接填目标买入价、目标卖出价；
   - `yield`（按目标股息率）：填目标股息率（%），由后端按 `目标价 = DPS × 100 ÷ 目标股息率` 实时换算目标价；当前股息率 `= DPS × 100 ÷ 现价`。
-  - 表格「距目标还差」列直接给出 `buyGap / buyGapPct` 与 `sellGap / sellGapPct`，**负数为已到价 / 已跌破，正数为还差**；编辑弹窗内实时预览换算结果与到价距离。
+  - 表格「距目标还差」列直接给出 `buyGap / buyGapPct` 与 `sellGap / sellGapPct`（均为 `目标价 − 现价`）：**买入侧 `buyGap ≥ 0` 表示现价已跌到或低于目标买入价（已到价），`buyGap < 0` 为仍高于目标（还差）；卖出侧 `sellGap ≤ 0` 表示现价已涨到或高于目标卖出价（已到价），`sellGap > 0` 为仍低于目标（还差）**；编辑弹窗内实时预览换算结果与到价距离。
+- **买入到价高亮**：心选页当现价跌到或低于目标买入价（`buyGap ≥ 0`）时，整行红底高亮，股票名旁显示红色「到买入价」徽章，顶部出现「买入到价提醒」条（列出每只已到价股票及「现价 ≤ 目标买入价」），工具栏统计条展示「已到价 N 只」；当现价仍高于目标买入价但差距在 3% 以内（`buyGap < 0` 且 `buyGapPct ≥ -3`，阈值 `WISHLIST_NEAR_PCT = 3`）时，整行橙底、橙色「临近买入价」徽章并列入提醒条（标「仅高 X%」）、统计「临近 N 只」。已到价 / 临近条目在表格中稳定排到最前（同组内保持原有顺序），点击提醒条任一股票可直接打开编辑弹窗调整目标买入价。
 - **目标变更留痕**：新增（带目标或 DPS 时）、编辑、快捷改目标都会在 `wishlist_target_history` 追加一条快照（模式、目标买入 / 卖出价、目标股息率、DPS、来源、时间），行尾菜单「目标记录」可查时间倒序的完整变更史，账户间隔离。
 - **股息率网格**：按股息率从低到高配置档位（最多 10 档，默认 `0% 低息区 / 3% 合理区 / 5% 高息区`），每个档位带动作 `buy / sell / hold`；后端取「不超过当前股息率的最高档位」作为信号，低于最低档按最低档，高股息率对应买入区、低股息率对应卖出区。支持**全局模板**（`PUT /api/wishlist/yield-grid`，传空数组恢复默认）与**单股专属档位**（`PUT /api/wishlist/{id}/yield-grid`，传空数组清空专属、回退全局），表格「股息率网格」列展示命中的档位标签及来源（`· 全局` / `· 专属`）。
 - **估值水位计**：后端取近 250 个交易日收盘价（腾讯日 K，前复权优先），按 `percentile = clamp((现价 − 最低) × 100 ÷ (最高 − 最低), 0, 100)` 计算水位，样本不足 20 个交易日返回空；表格用进度条展示水位位置（≤30 低位绿色 / ≤70 中位橙色 / 其余高位红色）与近 N 日区间。
@@ -426,7 +451,7 @@ java -jar target/stock-ledger.jar
   - 每批必填「触发价 `price`」（> 0，保存后按触发价**从高到低**排列）；计划金额 `amount`（≥ 0）与计划股数 `quantity`（> 0）至少填一项，只填股数时 `amount = 触发价 × 股数`（保留四位小数）。
   - 每批状态 `status` 为 `pending`（待执行）或 `done`（已执行）。`done` 必须填执行日期 `executedAt`（`YYYY-MM-DD`）；成交价 `executedPrice`、成交股数 `executedQuantity` 可选，未填成交价时默认取触发价。已执行金额 `executedAmount`：有正成交价与正成交股数时取 `成交价 × 成交股数`（四位小数），否则取计划金额；待执行批次为 0。
   - `totalAmount` 与 `batches` 均为空时视为清空规划（`build_plan` 置 NULL）；仅填总投入不拆批次同样有效。
-  - 派生视图 `buildPlan`：`totalAmount / plannedAmount / note / updatedAt / totalCount / doneCount / doneAmount / remainingAmount / progressPct / nextPrice / nextAmount / nextGap / nextGapPct / nextIndex / batches`。`progressPct = doneAmount × 100 ÷ totalAmount`（一位小数，封顶 100，总投入非正时为 `null`）；`next*` 指向触发价最高（即排序后第一个）的待执行批次，`nextGap = nextPrice − 现价`、`nextGapPct = nextGap × 100 ÷ 现价`（现价缺失时为 `null`），`nextGap ≤ 0` 表示已到价。
+  - 派生视图 `buildPlan`：`totalAmount / plannedAmount / note / updatedAt / totalCount / doneCount / doneAmount / remainingAmount / progressPct / nextPrice / nextAmount / nextGap / nextGapPct / nextIndex / batches`。`progressPct = doneAmount × 100 ÷ totalAmount`（一位小数，封顶 100，总投入非正时为 `null`）；`next*` 指向触发价最高（即排序后第一个）的待执行批次，`nextGap = nextPrice − 现价`、`nextGapPct = nextGap × 100 ÷ 现价`（现价缺失时为 `null`），`nextGap ≥ 0`（现价 ≤ 触发价）表示已到价，批次 `triggered` 同口径。
   - 表格「建仓规划」列展示建仓进度条、已执行批次数，以及下一批触发价与「还差多少 / 已到价」；工具栏统计条展示「已规划建仓 N 只」；行尾「更多 → 建仓规划」打开规划弹窗，可增删批次、切换执行状态、填成交信息并实时预览；弹窗底部可清空整份规划。
 - **一键转持仓**：心选行尾「转记持仓」把代码、名称、市场、币种、分组、DPS 与当前价带入持仓表单，确认后落到持仓页，心选条目保留。
 - **现价刷新**：支持单条拉取行情与整表批量刷新，返回 `total / updated / failed / failedCodes / asOf`，部分失败不影响成功项。
@@ -453,7 +478,7 @@ java -jar target/stock-ledger.jar
 | GET | `/api/stocks/{id}/cost-history` | 每股成本变动：逐笔成交后的持仓与每股成本，末尾附当前点（需登录） |
 | PATCH | `/api/stocks/{id}/price` | 只更新现价 / 价格日期 |
 | PATCH | `/api/stocks/{id}/group` | 只更新持仓分组，请求体 `{"group":"养老仓"}`，传空字符串表示移出分组 |
-| PATCH | `/api/stocks/{id}/targets` | 只更新止盈止损价，请求体 `{"stopProfitPrice":1800,"stopLossPrice":1300}`；负数 400，0 归为未设置 |
+| PATCH | `/api/stocks/{id}/targets` | 只更新止盈止损配置，请求体 `{"stopProfitPrice":1800,"stopLossPrice":1300,"stopProfitRatio":1.025,"stopLossRatio":0.92}`；每侧固定价与成本比例二选一（比例非空非 0 时以比例为准并清空固定价），传空或 0 表示清除该侧；负数 400 |
 | DELETE | `/api/stocks/{id}` | 删除股票（级联删除其交易与分红） |
 | GET | `/api/settings` | 读取费率设置与年度收息目标：不带 `market` 返回 `{defaultMarket, markets, annualDividendTarget, settings}`（`settings` 按市场名分组）；带 `?market=基金` 只返回该市场（未配置则为默认值） |
 | PUT | `/api/settings/annual-dividend-target` | 保存年度收息目标，请求体 `{"annualDividendTarget":60000}`；负数 400，0 归为未设置；返回 `{annualDividendTarget}`，不覆盖成本口径 |
@@ -528,7 +553,7 @@ curl -X POST http://127.0.0.1:8080/api/trades \
 mvn test
 ```
 
-八组测试（共 64 例，`mvn test` 实测 0 errors / 0 failures）：
+八组测试（共 74 例，`mvn test` 实测 0 errors / 0 failures）：
 
 - `PortfolioServiceTest`：Mockito 打桩仓储，验证成本与收益计算口径（买卖结转、分红扣税、清仓、收益率）。
 - `FeeSettingsServiceTest`：真实 SQLite 内存库，验证按市场取默认值、A 股与基金（ETF）费率互不影响、同一市场重复保存只更新一行、ETF 别名归一为基金。
@@ -536,8 +561,8 @@ mvn test
 - `CostHistoryServiceTest`：验证每股成本变动曲线逐笔成交后的持仓与成本口径。
 - `DividendPaybackTest`：验证分红回本进度（累计分红净额 ÷ 净投入，含税费与部分卖出场景）。
 - `DividendCalendarServiceTest`：验证分红日历按到账月份归档、待发放标记、多币种与账户隔离。
-- `HoldingsBoardTest`：真实 SQLite 内存库，验证止盈止损距目标、年度收息目标进度与所需本金、12 个月收息聚合与分组/市场看板聚合。
-- `WishlistServiceTest`：真实 SQLite 内存库 + 行情桩，在既有 8 例回归（自动取价、无行情留空、代码 + 市场去重、跨市场并存、编辑自身不判重、账户隔离 404、改价日期规则、批量刷新部分成功）基础上新增 6 例：分组名归一与快捷改分组、目标价双模式换算与距目标差（含负数为已到价）、目标变化触发留痕与未变不留痕、目标与留痕的账户隔离、股息率网格全局模板与单股专属信号判定（含越界 400）、估值水位分位计算（含样本不足返回空）。
+- `HoldingsBoardTest`：真实 SQLite 内存库，验证止盈止损距目标与固定价 0 / 负数 / 空仓规则、按分红摊薄成本的比例模式（`1.025` / `0.92` 换算生效价、分红摊薄后成本下降、与成本口径偏好解耦、固定价与比例二选一及比例优先、0 / 旧重载清除、负数 400、清仓保留比例但无生效价、账户隔离、导出导入透传比例）、年度收息目标进度与所需本金、12 个月收息聚合、分组/市场看板聚合、已清仓股票不计入分红测算与分组/市场统计（分组名 / 市场名仍保留为筛选候选、历史分红仍计入柱状图），以及清仓专属指标（首次买入日期、清仓日期取卖到 0 的那笔、持有天数按自然日、加权卖出均价、无买入记录 / 日期非法时的空值兜底、复仓后清仓日期重置）。
+- `WishlistServiceTest`：真实 SQLite 内存库 + 行情桩，在既有 8 例回归（自动取价、无行情留空、代码 + 市场去重、跨市场并存、编辑自身不判重、账户隔离 404、改价日期规则、批量刷新部分成功）基础上新增 10 例：分组名归一与快捷改分组、目标价双模式换算与距目标差（买入 `buyGap ≥ 0` 为已到价、负数为还差；卖出 `sellGap ≤ 0` 为已到价；含临近边界 `buyGap < 0` 且 `buyGapPct ≥ -3` 的数据约定）、目标变化触发留痕与未变不留痕、目标与留痕的账户隔离、股息率网格全局模板与单股专属信号判定（含越界 400）、估值水位分位计算（含样本不足返回空）、建仓规划排序与进度、建仓规划空值兜底与清空、建仓规划现价缺失兜底、建仓规划校验与账户隔离（`triggered` 按 `gap = 触发价 − 现价 ≥ 0` 为已到价）。
 
 > 在受限容器里跑 Mockito 可能报 `Could not self-attach to current VM`，属环境限制，本地 IDE 或 CI 上正常。只想验证编译可加 `-DskipTests`。
 
@@ -589,8 +614,9 @@ stock-ledger/
 - [x] 按市场配置费率并自动算佣金 / 印花税 / 过户费（含最低佣金，ETF / 基金与股票独立）
 - [x] 模拟加仓 / 减仓并预览成本价变化
 - [x] 心选（自选观察池）与一键转持仓
-- [x] 心选分组 / 目标双模式（目标价、目标股息率）/ 目标变更留痕 / 股息率网格 / 估值水位 / 建仓规划
+- [x] 心选分组 / 目标双模式（目标价、目标股息率）/ 目标变更留痕 / 股息率网格 / 估值水位 / 建仓规划 / 买入到价与临近高亮提醒
 - [x] 移动优先卡片化界面 + 底部五 Tab 毛玻璃导航
+- [x] 止盈止损双模式：固定金额或按分红摊薄每股成本的比例（如 1.025 倍）换算目标价
 
 ## License
 

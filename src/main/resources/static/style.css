@@ -359,6 +359,63 @@ body {
     font-size: 12px;
 }
 
+/* 持有页状态分段：持仓中 / 已清仓，两段独立展示，默认停留在持仓中 */
+.status-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: auto;
+    padding: 2px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--bg);
+}
+
+.status-switch-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 12px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 12px;
+    line-height: 1.4;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+
+.status-switch-btn:hover {
+    color: var(--brand-dark);
+}
+
+.status-switch-btn.is-active {
+    background: var(--brand);
+    color: #fff;
+    font-weight: 600;
+    box-shadow: 0 1px 3px rgba(255, 107, 53, 0.25);
+}
+
+.status-switch-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 16px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.06);
+    font-size: 11px;
+    font-weight: 500;
+    color: inherit;
+}
+
+.status-switch-btn.is-active .status-switch-count {
+    background: rgba(255, 255, 255, 0.24);
+    color: #fff;
+}
+
 .stock-link {
     cursor: pointer;
     border-bottom: 1px dashed transparent;
@@ -1479,6 +1536,7 @@ body {
 .page-fit .view-root > .view-head,
 .page-fit .view-root > .toolbar,
 .page-fit .view-root > .target-alerts,
+.page-fit .view-root > .wishlist-buy-alerts,
 .page-fit .view-root > .holdings-board,
 .page-fit .detail-view > .crumb,
 .page-fit .detail-view > .toolbar,
@@ -1796,6 +1854,23 @@ body {
     color: var(--text-2);
 }
 
+.gap-near .gap-value,
+.gap-near .gap-note {
+    color: var(--warn);
+}
+
+.gap-near .gap-label {
+    color: var(--warn);
+}
+
+.gap-near .gap-value {
+    font-weight: 600;
+}
+
+.gap-hit .gap-value {
+    font-weight: 600;
+}
+
 .gap-label {
     color: var(--text-3);
     flex: 0 0 auto;
@@ -1947,6 +2022,10 @@ body {
     color: var(--text-2);
 }
 
+.plan-next.gap-near {
+    color: var(--warn);
+}
+
 .plan-cell .el-progress {
     width: 100%;
 }
@@ -2070,6 +2149,23 @@ body {
 
 .data-table .el-table__body tr.current-row > td {
     background: var(--brand-soft) !important;
+}
+
+/* 心选：买入到价 / 临近行整行高亮（放在 hover、current-row 之后确保优先） */
+.data-table .el-table__body tr.wishlist-hit > td {
+    background: #FDECEC !important;
+}
+
+.data-table .el-table__body tr.wishlist-near > td {
+    background: #FFF4E5 !important;
+}
+
+.data-table .el-table__body tr.wishlist-hit:hover > td {
+    background: #FBE0E0 !important;
+}
+
+.data-table .el-table__body tr.wishlist-near:hover > td {
+    background: #FFECD2 !important;
 }
 
 /* ---------- 移动端适配 ---------- */
@@ -2422,6 +2518,16 @@ body {
     color: var(--text);
 }
 
+/* 比例模式标注：紧跟生效止盈/止损价，如「×1.025」 */
+.target-ratio {
+    font-size: 11px;
+    color: var(--brand-dark);
+    background: var(--brand-soft);
+    border-radius: 3px;
+    padding: 0 3px;
+    line-height: 16px;
+}
+
 .target-dist {
     font-size: 11px;
     color: var(--text-3);
@@ -2448,6 +2554,46 @@ body {
     margin-top: 4px;
 }
 
+/* 止盈止损弹窗 / 股票弹窗：每侧「固定金额 / 成本比例」模式切换与比例输入 */
+.targets-side {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    line-height: 1.4;
+}
+
+.targets-mode-switch {
+    display: inline-flex;
+}
+
+.targets-ratio-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.targets-ratio-prefix {
+    flex: none;
+    font-size: 12px;
+    color: var(--text-2);
+    white-space: nowrap;
+}
+
+.targets-ratio-input {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+}
+
+.targets-ratio-preview {
+    font-size: 12px;
+    color: var(--text-2);
+}
+
+.targets-side .quote-tip {
+    margin-top: 0;
+}
+
 @media (max-width: 768px) {
     /* 窄屏持有页回退自然滚动：表格按内容高度展示，不再固定视口 */
     .page-scroll .table-fill {
@@ -2470,6 +2616,18 @@ body {
         display: none;
     }
 
+    /* 持有页状态分段：窄屏下独占一行、两段等宽，避免与标题挤在同一行 */
+    .status-switch {
+        width: 100%;
+        margin-left: 0;
+        box-sizing: border-box;
+    }
+
+    .status-switch-btn {
+        flex: 1;
+        justify-content: center;
+    }
+
     /* 筛选下拉两列排布，减少工具栏占用的垂直空间 */
     .page-scroll .toolbar {
         gap: 8px;
@@ -2489,4 +2647,89 @@ body {
         max-height: none;
     }
 
+}
+
+/* ---------- 心选：买入到价 / 临近高亮 ---------- */
+.wishlist-buy-alerts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    margin: 0 0 10px;
+    padding: 8px 12px;
+    border: 1px solid #F3D9C9;
+    border-radius: 10px;
+    background: var(--brand-softer);
+    font-size: 12px;
+}
+
+.wishlist-buy-alerts-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-right: 4px;
+    color: var(--brand-dark);
+    font-weight: 600;
+}
+
+.wishlist-buy-alert {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: #fff;
+    color: var(--text-2);
+    cursor: pointer;
+    line-height: 1.3;
+}
+
+.wishlist-buy-alert b {
+    font-weight: 600;
+    color: var(--text);
+}
+
+.wishlist-buy-alert.is-hit {
+    border-color: #f0c9c9;
+    background: #fdf3f3;
+    color: var(--up);
+}
+
+.wishlist-buy-alert.is-hit b {
+    color: var(--up);
+}
+
+.wishlist-buy-alert.is-near {
+    border-color: #f4d4c6;
+    background: #fff8f0;
+    color: var(--brand-dark);
+}
+
+.wishlist-hit-stat {
+    color: var(--up);
+    font-weight: 600;
+}
+
+.wishlist-near-stat {
+    color: var(--warn);
+    font-weight: 600;
+}
+
+.buy-hit-chip {
+    font-weight: 600;
+    letter-spacing: 0.2px;
+}
+
+@media (max-width: 768px) {
+    /* 窄屏：提醒条与统计文案缩小一号，条目允许折行 */
+    .wishlist-buy-alerts {
+        padding: 6px 10px;
+        gap: 4px 6px;
+        font-size: 11px;
+    }
+
+    .wishlist-buy-alert {
+        padding: 2px 7px;
+    }
 }

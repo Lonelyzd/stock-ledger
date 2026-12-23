@@ -74,6 +74,10 @@ public class DividendAnalyticsService {
         int estimated = 0;
 
         for (StockMetrics s : portfolio.stocks()) {
+            /* 已清仓股票不再产生未来分红，不进入测算明细与「只持仓」计数 */
+            if (!s.hasOpenPosition()) {
+                continue;
+            }
             BigDecimal dps;
             String source;
             if (s.dps() != null && s.dps().signum() > 0) {
@@ -324,8 +328,13 @@ public class DividendAnalyticsService {
         List<String> known = new ArrayList<>();
         for (StockMetrics s : portfolio.stocks()) {
             String market = (s.market() == null || s.market().isBlank()) ? UNCLASSIFIED : s.market().trim();
+            /* 已用过的市场名保留为筛选候选，即使该市场只剩已清仓股票 */
             if (!UNCLASSIFIED.equals(market) && !known.contains(market)) {
                 known.add(market);
+            }
+            /* 已清仓股票不计入持仓市场分布（市值 / 成本已为 0，也不应再算「只数」） */
+            if (!s.hasOpenPosition()) {
+                continue;
             }
             MarketAcc a = acc.computeIfAbsent(market, MarketAcc::new);
             a.count++;
@@ -377,6 +386,10 @@ public class DividendAnalyticsService {
             String group = (s.group() == null || s.group().isBlank()) ? UNGROUPED : s.group();
             if (!UNGROUPED.equals(group) && !known.contains(group)) {
                 known.add(group);
+            }
+            /* 已清仓股票不计入持仓分组统计（市值 / 成本已为 0，也不应再算「只数」） */
+            if (!s.hasOpenPosition()) {
+                continue;
             }
             GroupAcc a = acc.computeIfAbsent(group, GroupAcc::new);
             a.count++;

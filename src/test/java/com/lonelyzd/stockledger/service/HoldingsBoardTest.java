@@ -5,9 +5,13 @@ import com.lonelyzd.stockledger.common.ApiException;
 import com.lonelyzd.stockledger.dto.DividendDashboardResponse;
 import com.lonelyzd.stockledger.dto.DividendForecastResponse;
 import com.lonelyzd.stockledger.dto.DividendTargetResponse;
+import com.lonelyzd.stockledger.dto.HoldingsGroupResponse;
 import com.lonelyzd.stockledger.dto.HoldingsMarketResponse;
+import com.lonelyzd.stockledger.dto.ImportPayload;
+import com.lonelyzd.stockledger.dto.ImportResult;
 import com.lonelyzd.stockledger.dto.PortfolioResponse;
 import com.lonelyzd.stockledger.dto.StockMetrics;
+import com.lonelyzd.stockledger.domain.Stock;
 import com.lonelyzd.stockledger.repo.PortfolioRepository;
 import com.lonelyzd.stockledger.repo.UserPrefsRepository;
 import com.lonelyzd.stockledger.repo.UserSettingsRepository;
@@ -171,6 +175,169 @@ class HoldingsBoardTest {
                 () -> portfolioService.updateStockTargets(bobId, stockId, new BigDecimal("12"), null));
         assertEquals(404, ex.getStatus());
         assertNull(metrics(stockId).stopProfitPrice());
+    }
+
+    @Test
+    @DisplayName("止盈止损比例：按分红摊薄成本 × 比例换算生效目标价，并照常计算距离与触及")
+    void stopRatioResolvesFromDilutedDividendCost() {
+        buy(stockId, "10.00", 1000);
+        portfolioService.updateStockTargets(userId, stockId, null, null,
+                new BigDecimal("1.025"), new BigDecimal("0.92"));
+
+        StockMetrics m = metrics(stockId);
+        assertEquals(0, new BigDecimal("10.0000").compareTo(m.dilutedDividendCost()));
+        assertEquals(0, new BigDecimal("1.025").compareTo(m.stopProfitRatio()));
+        assertEquals(0, new BigDecimal("0.92").compareTo(m.stopLossRatio()));
+        /* 10 × 1.025 = 10.25，10 × 0.92 = 9.2 */
+        assertEquals(0, new BigDecimal("10.2500").compareTo(m.stopProfitPrice()));
+        assertEquals(0, new BigDecimal("9.2000").compareTo(m.stopLossPrice()));
+        assertEquals(0, new BigDecimal("0.025000").compareTo(m.stopProfitDistance()));
+        assertEquals(0, new BigDecimal("-0.080000").compareTo(m.stopLossDistance()));
+        assertFalse(m.stopProfitHit());
+        assertFalse(m.stopLossHit());
+
+        /* 现价 10.25 → 触及止盈；9.2 → 触及止损 */
+        repo.updateStockPrice(userId, stockId, new BigDecimal("10.25"), "2026-06-01");
+        StockMetrics profitHit = metrics(stockId);
+        assertTrue(profitHit.stopProfitHit());
+        assertEquals(0, BigDecimal.ZERO.compareTo(profitHit.stopProfitDistance()));
+
+        repo.updateStockPrice(userId, stockId, new BigDecimal("9.20"), "2026-06-01");
+        StockMetrics lossHit = metrics(stockId);
+        assertFalse(lossHit.stopProfitHit());
+        assertTrue(lossHit.stopLossHit());
+        assertEquals(0, BigDecimal.ZERO.compareTo(lossHit.stopLossDistance()));
+    }
+
+    @Test
+    @DisplayName("止盈止损比例：分红摊薄成本随分红与卖出净收入下降，且不受成本口径偏好影响")
+    void stopRatioFollowsDividendDilution() {
+        buy(stockId, "10.00", 1000);
+        portfolioService.updateStockTargets(userId, stockId, null, null,
+                new BigDecimal("1.025"), new BigDecimal("0.92"));
+        /* 每股分红 1 元、1000 股、税 0 → 摊薄成本 (10000 − 1000) ÷ 1000 = 9 */
+        repo.insertDividend(stockId, "2026-03-01", "2026-03-10",
+                new BigDecimal("1.00"), 1000, BigDecimal.ZERO, null, CREATED_AT);
+
+        StockMetrics diluted = metrics(stockId);
+        assertEquals(0, new BigDecimal("9.0000").compareTo(diluted.dilutedDividendCost()));
+        assertEquals(0, new BigDecimal("9.2250").compareTo(diluted.stopProfitPrice()));
+        assertEquals(0, new BigDecimal("8.2800").compareTo(diluted.stopLossPrice()));
+
+        /* 切换成加权平均口径，比例换算依据仍是分红摊薄成本，结果不变 */
+        prefs.saveCostBasis(userId, com.lonelyzd.stockledger.domain.CostBasis.AVERAGE, CREATED_AT);
+        StockMetrics average = metrics(stockId);
+        assertEquals(0, new BigDecimal("9.0000").compareTo(average.dilutedDividendCost()));
+        assertEquals(0, new BigDecimal("9.2250").compareTo(average.stopProfitPrice()));
+    }
+
+    @Test
+    @DisplayName("止盈止损比例：同侧固定价与比例二选一（比例优先并清空固定价），0 或旧重载清除；负数 400")
+    void stopRatioNormalizeSwitchAndClear() {
+        buy(stockId, "10.00", 1000);
+
+        /* 同侧同时给固定价与比例 → 比例生效并清空固定价 */
+        portfolioService.updateStockTargets(userId, stockId, new BigDecimal("12"), new BigDecimal("8"),
+                new BigDecimal("1.025"), null);
+        StockMetrics ratioWins = metrics(stockId);
+        assertEquals(0, new BigDecimal("10.2500").compareTo(ratioWins.stopProfitPrice()));
+        assertEquals(0, new BigDecimal("1.025").compareTo(ratioWins.stopProfitRatio()));
+        assertEquals(0, new BigDecimal("8.00").compareTo(ratioWins.stopLossPrice()));
+        assertNull(ratioWins.stopLossRatio());
+        assertNull(repo.findStock(userId, stockId).orElseThrow().stopProfitPrice());
+
+        /* 切回固定价：比例传 0 清除，固定价照常写入 */
+        portfolioService.updateStockTargets(userId, stockId, new BigDecimal("12"), null,
+                BigDecimal.ZERO, null);
+        StockMetrics backToPrice = metrics(stockId);
+        assertEquals(0, new BigDecimal("12.00").compareTo(backToPrice.stopProfitPrice()));
+        assertNull(backToPrice.stopProfitRatio());
+        assertNull(backToPrice.stopLossPrice());
+        assertNull(backToPrice.stopLossRatio());
+
+        ApiException profitEx = assertThrows(ApiException.class,
+                () -> portfolioService.updateStockTargets(userId, stockId, null, null,
+                        new BigDecimal("-0.1"), null));
+        assertEquals(400, profitEx.getStatus());
+        assertEquals("止盈比例不能为负", profitEx.getMessage());
+
+        ApiException lossEx = assertThrows(ApiException.class,
+                () -> portfolioService.updateStockTargets(userId, stockId, null, null,
+                        null, new BigDecimal("-0.1")));
+        assertEquals(400, lossEx.getStatus());
+        assertEquals("止损比例不能为负", lossEx.getMessage());
+
+        /* 旧 4 参入口只写固定价，比例被清空 */
+        portfolioService.updateStockTargets(userId, stockId, null, null,
+                new BigDecimal("1.025"), new BigDecimal("0.92"));
+        portfolioService.updateStockTargets(userId, stockId, new BigDecimal("11"), new BigDecimal("9"));
+        StockMetrics legacy = metrics(stockId);
+        assertNull(legacy.stopProfitRatio());
+        assertNull(legacy.stopLossRatio());
+        assertEquals(0, new BigDecimal("11.00").compareTo(legacy.stopProfitPrice()));
+        assertEquals(0, new BigDecimal("9.00").compareTo(legacy.stopLossPrice()));
+    }
+
+    @Test
+    @DisplayName("止盈止损比例：清仓后比例保留但无成本可换算，生效价 / 距离为空且不触及")
+    void stopRatioClosedPositionKeepsRatioOnly() {
+        buy(stockId, "10.00", 1000);
+        portfolioService.updateStockTargets(userId, stockId, null, null,
+                new BigDecimal("1.025"), new BigDecimal("0.92"));
+        sell(stockId, "10.00", 1000);
+
+        StockMetrics closed = metrics(stockId);
+        assertFalse(closed.hasOpenPosition());
+        assertNull(closed.dilutedDividendCost());
+        assertNull(closed.stopProfitPrice());
+        assertNull(closed.stopLossPrice());
+        assertNull(closed.stopProfitDistance());
+        assertNull(closed.stopLossDistance());
+        assertFalse(closed.stopProfitHit());
+        assertFalse(closed.stopLossHit());
+        assertEquals(0, new BigDecimal("1.025").compareTo(closed.stopProfitRatio()));
+        assertEquals(0, new BigDecimal("0.92").compareTo(closed.stopLossRatio()));
+    }
+
+    @Test
+    @DisplayName("止盈止损比例：修改别人的股票返回 404，不越权写入")
+    void stopRatioAccountIsolation() {
+        long bobId = insertUser("bob");
+        buy(stockId, "10.00", 1000);
+
+        ApiException ex = assertThrows(ApiException.class,
+                () -> portfolioService.updateStockTargets(bobId, stockId, null, null,
+                        new BigDecimal("1.025"), new BigDecimal("0.92")));
+        assertEquals(404, ex.getStatus());
+        StockMetrics m = metrics(stockId);
+        assertNull(m.stopProfitRatio());
+        assertNull(m.stopLossRatio());
+        assertNull(m.stopProfitPrice());
+    }
+
+    @Test
+    @DisplayName("止盈止损比例：导出备份携带比例字段，导入后换算结果一致")
+    void stopRatioExportImportRoundTrip() {
+        buy(stockId, "10.00", 1000);
+        portfolioService.updateStockTargets(userId, stockId, null, null,
+                new BigDecimal("1.025"), new BigDecimal("0.92"));
+
+        ImportPayload exported = portfolioService.exportPayload(userId);
+        ImportPayload.StockRow row = exported.stocks().get(0);
+        assertEquals(0, new BigDecimal("1.025").compareTo(row.stopProfitRatio()));
+        assertEquals(0, new BigDecimal("0.92").compareTo(row.stopLossRatio()));
+        assertNull(row.stopProfitPrice());
+
+        long bobId = insertUser("bob");
+        ImportResult result = portfolioService.importPayload(bobId, exported);
+        assertEquals(1, result.importedStocks());
+        assertEquals(1, result.importedTrades());
+
+        List<Stock> imported = repo.findAllStocks(bobId);
+        assertEquals(1, imported.size());
+        assertEquals(0, new BigDecimal("1.025").compareTo(imported.get(0).stopProfitRatio()));
+        assertEquals(0, new BigDecimal("0.92").compareTo(imported.get(0).stopLossRatio()));
+        assertNull(imported.get(0).stopProfitPrice());
     }
 
     // ==================== 年度收息目标 ====================
@@ -360,5 +527,127 @@ class HoldingsBoardTest {
         assertEquals(12, board.monthlyDividends().size());
         DividendForecastResponse forecast = board.forecast();
         assertEquals(0, new BigDecimal("1000.00").compareTo(forecast.cnyAnnualDividend()));
+    }
+
+    // ==================== 已清仓股票口径 ====================
+
+    @Test
+    @DisplayName("已清仓股票不计入分红测算、分组与市场统计，名称仍保留为筛选候选")
+    void closedPositionExcludedFromDashboard() {
+        /* 持仓中：贵州茅台（A股，未分组），10 × 1000 = 10000 市值，年分红 1.00 × 1000 = 1000 */
+        buy(stockId, "10.00", 1000);
+        /* 已清仓：基金（人民币），归到「已清仓组」，买入后全部卖出 */
+        long closed = addStock("000002", "已清仓股票", "基金", "CNY", "5", "0.5");
+        repo.updateStockGroup(userId, closed, "已清仓组");
+        buy(closed, "5", 200);
+        sell(closed, "5", 200);
+        assertFalse(metrics(closed).hasOpenPosition());
+
+        /* 已清仓股票当年的历史分红仍真实到账，计入 12 个月收息柱状图 */
+        int year = LocalDate.now().getYear();
+        LocalDate janPay = LocalDate.of(year, 1, 15);
+        repo.insertDividend(closed, year + "-01-05", janPay.toString(),
+                new BigDecimal("1.00"), 200, BigDecimal.ZERO, null, CREATED_AT);
+
+        DividendDashboardResponse board = analytics.dashboard(userId);
+        DividendForecastResponse forecast = board.forecast();
+
+        /* 测算明细只包含持仓中股票：已清仓股不产生未来分红，也不计入「有预估 / 总只数」与币种汇总 */
+        assertEquals(1, forecast.totalCount());
+        assertEquals(1, forecast.estimatedCount());
+        assertEquals(1, forecast.stocks().size());
+        assertEquals(stockId, forecast.stocks().get(0).id());
+        assertEquals(0, new BigDecimal("1000.00").compareTo(forecast.cnyAnnualDividend()));
+        assertEquals(0, new BigDecimal("1000.00").compareTo(forecast.annualDividendByCurrency().get("CNY")));
+
+        /* 分组 / 市场分布只统计持仓中股票，不出现只含清仓股的空分组 / 空市场 */
+        HoldingsGroupResponse groups = board.groups();
+        assertEquals(1, groups.groups().size());
+        assertEquals("未分组", groups.groups().get(0).group());
+        assertEquals(1, groups.groups().get(0).stockCount());
+        /* 清仓股用过的分组名仍保留，供下拉候选 */
+        assertEquals(List.of("已清仓组"), groups.knownGroups());
+
+        HoldingsMarketResponse markets = board.markets();
+        assertEquals(1, markets.markets().size());
+        assertEquals("A股", markets.markets().get(0).market());
+        assertEquals(1, markets.markets().get(0).stockCount());
+        assertEquals(0, new BigDecimal("10000.00").compareTo(markets.markets().get(0).marketValue().get("CNY")));
+        assertEquals(List.of("A股", "基金"), markets.knownMarkets());
+
+        /* 12 个月收息按历史分红记录统计，已清仓股票当年的分红照常入账 */
+        assertMonth(board.monthlyDividends().get(0), janPay, LocalDate.now(), "200.00");
+    }
+
+    // ==================== 已清仓专属指标 ====================
+
+    @Test
+    @DisplayName("持仓中：仅首次买入日期成立，清仓日期 / 持有天数 / 卖出均价均为空")
+    void openPositionHasNoClosedMetrics() {
+        buy(stockId, "10.00", 1000);
+
+        StockMetrics open = metrics(stockId);
+        assertTrue(open.hasOpenPosition());
+        assertEquals("2026-01-05", open.firstBuyDate());
+        assertNull(open.closedDate());
+        assertNull(open.holdingDays());
+        assertNull(open.avgSellPrice());
+    }
+
+    @Test
+    @DisplayName("已清仓：清仓日期、持有天数、加权卖出均价；再次买入后清仓日期重置")
+    void closedPositionMetrics() {
+        buy(stockId, "10.00", 1000);
+        /* 两笔不同价卖出：加权均价 = (12×600 + 11×400) ÷ 1000 = 11.6，不以最后一笔为准 */
+        repo.insertTrade(stockId, "2026-02-05", "sell", new BigDecimal("12.00"), 600,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, CREATED_AT);
+        repo.insertTrade(stockId, "2026-03-05", "sell", new BigDecimal("11.00"), 400,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, CREATED_AT);
+
+        StockMetrics closed = metrics(stockId);
+        assertFalse(closed.hasOpenPosition());
+        assertEquals("2026-01-05", closed.firstBuyDate());
+        /* 清仓日取把持仓卖到 0 的那一笔，而不是第一笔卖出 */
+        assertEquals("2026-03-05", closed.closedDate());
+        /* 2026-01-05 → 2026-03-05 = 31 + 28 = 59 天 */
+        assertEquals(Integer.valueOf(59), closed.holdingDays());
+        assertEquals(0, new BigDecimal("11.6000").compareTo(closed.avgSellPrice()));
+
+        /* 再次买入视为重新开仓：清仓日期与持有天数清空，卖出均价仍按历史卖出累计 */
+        repo.insertTrade(stockId, "2026-04-01", "buy", new BigDecimal("10.50"), 100,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, CREATED_AT);
+        StockMetrics reopened = metrics(stockId);
+        assertTrue(reopened.hasOpenPosition());
+        assertNull(reopened.closedDate());
+        assertNull(reopened.holdingDays());
+        assertEquals(0, new BigDecimal("11.6000").compareTo(reopened.avgSellPrice()));
+    }
+
+    @Test
+    @DisplayName("无买入记录只有卖出：清仓日期与卖出均价照算，持有天数为空；日期格式非法时同样为空")
+    void closedMetricsWithoutFirstBuyOrBadDate() {
+        /* 卖出价 10、10 → 均价 10.0000；没有买入记录，首次买入日期为空 → 持有天数无法计算 */
+        repo.insertTrade(stockId, "2026-01-05", "sell", new BigDecimal("10.00"), 100,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, CREATED_AT);
+
+        StockMetrics soldOnly = metrics(stockId);
+        assertFalse(soldOnly.hasOpenPosition());
+        assertNull(soldOnly.firstBuyDate());
+        assertEquals("2026-01-05", soldOnly.closedDate());
+        assertNull(soldOnly.holdingDays());
+        assertEquals(0, new BigDecimal("10.0000").compareTo(soldOnly.avgSellPrice()));
+
+        /* 买入日期 + 清仓日期中任一格式非法：持有天数解析失败返回空，但不影响清仓日期本身 */
+        long bad = addStock("000003", "日期异常股票", "A股", "CNY", "5", "0");
+        repo.insertTrade(bad, "2026-01-05-bad", "buy", new BigDecimal("5.00"), 100,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, CREATED_AT);
+        repo.insertTrade(bad, "2026-02-05-bad", "sell", new BigDecimal("6.00"), 100,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, CREATED_AT);
+
+        StockMetrics badMetrics = metrics(bad);
+        assertFalse(badMetrics.hasOpenPosition());
+        assertEquals("2026-02-05-bad", badMetrics.closedDate());
+        assertEquals("2026-01-05-bad", badMetrics.firstBuyDate());
+        assertNull(badMetrics.holdingDays());
     }
 }

@@ -81,6 +81,9 @@ public class SchemaMigration implements ApplicationRunner {
             // 持有模块完善版新增列：止盈价 / 止损价只做提示，可空；旧库幂等 ALTER 补齐
             addColumn(conn, "stocks", "stop_profit_price", "REAL");
             addColumn(conn, "stocks", "stop_loss_price", "REAL");
+            // 止盈止损支持按「分红摊薄成本 × 比例」换算目标价，与固定价二选一
+            addColumn(conn, "stocks", "stop_profit_ratio", "REAL");
+            addColumn(conn, "stocks", "stop_loss_ratio", "REAL");
             // 年度收息目标（人民币，可空）存用户偏好；user_prefs 未必存在时跳过
             if (hasTable(conn, "user_prefs")) {
                 addColumn(conn, "user_prefs", "annual_dividend_target", "REAL");
