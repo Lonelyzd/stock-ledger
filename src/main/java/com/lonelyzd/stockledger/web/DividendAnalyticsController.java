@@ -5,9 +5,11 @@ import com.lonelyzd.stockledger.dto.DividendCoverageResponse;
 import com.lonelyzd.stockledger.dto.DividendDashboardResponse;
 import com.lonelyzd.stockledger.dto.DividendForecastResponse;
 import com.lonelyzd.stockledger.dto.DividendGoalRequest;
+import com.lonelyzd.stockledger.dto.DividendTaxExemptionResponse;
 import com.lonelyzd.stockledger.dto.HoldingsGroupResponse;
 import com.lonelyzd.stockledger.service.DividendAnalyticsService;
 import com.lonelyzd.stockledger.service.DividendCalendarService;
+import com.lonelyzd.stockledger.service.DividendTaxExemptionService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -29,11 +31,14 @@ public class DividendAnalyticsController {
 
     private final DividendAnalyticsService service;
     private final DividendCalendarService calendarService;
+    private final DividendTaxExemptionService taxExemptionService;
 
     public DividendAnalyticsController(DividendAnalyticsService service,
-                                       DividendCalendarService calendarService) {
+                                       DividendCalendarService calendarService,
+                                       DividendTaxExemptionService taxExemptionService) {
         this.service = service;
         this.calendarService = calendarService;
+        this.taxExemptionService = taxExemptionService;
     }
 
     /** 分红日历：某一年按到账月份铺开的分红记录与汇总，year 缺省为当年 */
@@ -41,6 +46,15 @@ public class DividendAnalyticsController {
     public DividendCalendarResponse calendar(@RequestAttribute("userId") long userId,
                                              @RequestParam(value = "year", required = false) Integer year) {
         return calendarService.calendar(userId, year);
+    }
+
+    /**
+     * 分红税豁免：按 FIFO 批次逐笔还原持有期限，判断每次分红除权时各批股票的适用税率
+     * （≤1 个月 20% / &gt;1 个月且 ≤1 年 10% / &gt;1 年免征），并给出当前可免税卖出的股数。
+     */
+    @GetMapping("/dividends/tax-exemption")
+    public DividendTaxExemptionResponse taxExemption(@RequestAttribute("userId") long userId) {
+        return taxExemptionService.taxExemption(userId);
     }
 
     /** 看板聚合：测算 + 覆盖 + 分组一次返回 */

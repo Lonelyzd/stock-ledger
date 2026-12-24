@@ -360,6 +360,11 @@
                     target: null,
                     monthlyDividends: []
                 },
+
+                /* ---------- 分红税豁免：FIFO 还原每批买入日 + 逐笔分红适用税率（只读；接口失败降级为 null） ---------- */
+                taxExemption: null,
+                taxExemptionDialogVisible: false,
+
                 /* 持仓列表的分组筛选，空串表示不筛 */
                 groupFilter: '',
                 /* 持仓列表的市场筛选，空串表示不筛；值为「未分类」时匹配 market 为空的股票 */
@@ -738,6 +743,31 @@
                     map[item.id] = item;
                 });
                 return map;
+            },
+            /* 分红税豁免明细（接口按可免税股数倒序返回，原样渲染） */
+            taxExemptionRows: function () {
+                return (this.taxExemption && this.taxExemption.stocks) ? this.taxExemption.stocks : [];
+            },
+            /* 按股票 id 索引豁免判定，持仓表与明细页直接按 id 取 */
+            taxExemptionByStockId: function () {
+                var map = {};
+                this.taxExemptionRows.forEach(function (item) {
+                    map[item.stockId] = item;
+                });
+                return map;
+            },
+            /* 当前持仓中可免税卖出股数 > 0 的股票（接口已按可免税股数倒序） */
+            exemptStocks: function () {
+                return this.taxExemptionRows.filter(function (item) {
+                    return item.exemptShares > 0;
+                });
+            },
+            /* 当前下钻股票的分红税豁免判定，无数据时为 null */
+            activeTaxExemption: function () {
+                if (this.activeStockId === null || this.activeStockId === undefined) {
+                    return null;
+                }
+                return this.taxExemptionByStockId[this.activeStockId] || null;
             },
             /* 所有已用过的标签，去重后按出现次数排序，供筛选与候选复用 */
             allTags: function () {
@@ -1674,6 +1704,8 @@
                 this.summary = [];
                 this.trades = [];
                 this.dividends = [];
+                this.taxExemption = null;
+                this.taxExemptionDialogVisible = false;
                 this.wishlist = [];
                 this.wishlistKnownGroups = [];
                 this.wishlistGroupFilter = '';
@@ -1745,6 +1777,7 @@
                 self.loading = true;
                 self.loadDashboard();
                 self.loadWishlist();
+                self.loadTaxExemption();
                 request('/api/portfolio').then(function (data) {
                     if (data.costBasis) {
                         self.costBasis = data.costBasis;
@@ -1776,6 +1809,56 @@
                 }).catch(function () {
                     self.dashboard = fallback;
                 });
+            },
+            /* ---------- 分红税豁免 ---------- */
+            /* 按 FIFO 还原每批买入日，给出逐笔分红适用税率与当前可免税卖出股数；失败不阻塞主流程 */
+            loadTaxExemption: function () {
+                var self = this;
+                return request('/api/dividends/tax-exemption').then(function (data) {
+                    self.taxExemption = data || null;
+                }).catch(function () {
+                    self.taxExemption = null;
+                });
+            },
+            openTaxExemptionDialog: function () {
+                this.taxExemptionDialogVisible = true;
+            },
+            /* 档位文案：与后端 tierAt 口径一致（含边界） */
+            tierText: function (tier) {
+                if (tier === 'short') {
+                    return '≤ 1 个月 · 20%';
+                }
+                if (tier === 'mid') {
+                    return '> 1 个月且 ≤ 1 年 · 10%';
+                }
+                if (tier === 'exempt') {
+                    return '> 1 年 · 免征';
+                }
+                return '';
+            },
+            tierShortText: function (tier) {
+                if (tier === 'short') {
+                    return '20% 档';
+                }
+                if (tier === 'mid') {
+                    return '10% 档';
+                }
+                if (tier === 'exempt') {
+                    return '免征';
+                }
+                return '—';
+            },
+            tierTag: function (tier) {
+                if (tier === 'short') {
+                    return 'danger';
+                }
+                if (tier === 'mid') {
+                    return 'warning';
+                }
+                if (tier === 'exempt') {
+                    return 'success';
+                }
+                return 'info';
             },
             openForecastDetail: function () {
                 this.forecastDialogVisible = true;
