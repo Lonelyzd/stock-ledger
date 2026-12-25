@@ -494,22 +494,38 @@
 
                 <!-- 止盈止损提醒：触及或临近（±3% 内）的持仓；已清仓分段不显示 -->
                 <div class="target-alerts" v-if="holdingStatus !== 'closed' && !loading && targetAlerts.length">
-                    <span class="target-alerts-title"><i class="el-icon-warning-outline"></i>止盈止损提醒</span>
-                    <span v-for="a in targetAlerts" :key="a.key" class="target-alert"
-                          :class="['is-' + a.type, a.level === 'hit' ? 'is-hit' : '']"
-                          title="点击可调整该股止盈止损价" @click="openTargetsDialog(a.row)">
-                        <b>{{ a.name }}</b>{{ a.text }}
-                    </span>
+                    <div class="alert-bar-head">
+                        <span class="target-alerts-title"><i class="el-icon-warning-outline"></i>止盈止损提醒</span>
+                        <span class="alert-bar-count">共 {{ targetAlerts.length }} 条</span>
+                        <el-button type="text" size="mini" class="alert-bar-toggle" @click="targetAlertsOpen = !targetAlertsOpen">
+                            {{ targetAlertsOpen ? '收起' : '展开' }}<i :class="targetAlertsOpen ? 'el-icon-arrow-up' : 'el-icon-arrow-down'"></i>
+                        </el-button>
+                    </div>
+                    <div class="alert-bar-body" v-show="targetAlertsOpen">
+                        <span v-for="a in targetAlerts" :key="a.key" class="target-alert"
+                              :class="['is-' + a.type, a.level === 'hit' ? 'is-hit' : '']"
+                              title="点击可调整该股止盈止损价" @click="openTargetsDialog(a.row)">
+                            <b>{{ a.name }}</b>{{ a.text }}
+                        </span>
+                    </div>
                 </div>
 
                 <!-- 分红税豁免提醒：当前持仓中，含有可免税卖出股数（未参与过分红的股份，或参与过分红且持股已严格超过 1 年）的股票；已清仓分段不显示 -->
                 <div class="tax-exempt-alerts" v-if="holdingStatus !== 'closed' && !loading && taxExemption && taxExemption.exemptStockCount > 0">
-                    <span class="tax-exempt-alerts-title"><i class="el-icon-circle-check"></i>可免税卖出（未参与分红 / 持股已超 1 年）</span>
-                    <span v-for="s in exemptStocks" :key="'exempt-' + s.stockId" class="tax-exempt-alert"
-                          title="点击查看该股分红税豁免明细" @click="openStockDetailById(s.stockId)">
-                        <b>{{ s.name }}</b>{{ qty(s.exemptShares) }} 股
-                    </span>
-                    <el-button type="text" size="mini" class="tax-exempt-more" @click="openTaxExemptionDialog">分红税明细</el-button>
+                    <div class="alert-bar-head">
+                        <span class="tax-exempt-alerts-title"><i class="el-icon-circle-check"></i>可免税卖出（未参与分红 / 持股已超 1 年）</span>
+                        <span class="alert-bar-count">共 {{ exemptStocks.length }} 只</span>
+                        <el-button type="text" size="mini" class="tax-exempt-more" @click="openTaxExemptionDialog">分红税明细</el-button>
+                        <el-button type="text" size="mini" class="alert-bar-toggle" @click="taxExemptAlertsOpen = !taxExemptAlertsOpen">
+                            {{ taxExemptAlertsOpen ? '收起' : '展开' }}<i :class="taxExemptAlertsOpen ? 'el-icon-arrow-up' : 'el-icon-arrow-down'"></i>
+                        </el-button>
+                    </div>
+                    <div class="alert-bar-body" v-show="taxExemptAlertsOpen">
+                        <span v-for="s in exemptStocks" :key="'exempt-' + s.stockId" class="tax-exempt-alert"
+                              title="点击查看该股分红税豁免明细" @click="openStockDetailById(s.stockId)">
+                            <b>{{ s.name }}</b>{{ qty(s.exemptShares) }} 股
+                        </span>
+                    </div>
                 </div>
 
                 <!-- 持有页收息概览：年度目标 / 12 个月收息 / 市场与分组分布；已清仓分段不显示 -->

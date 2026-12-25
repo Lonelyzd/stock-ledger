@@ -2348,6 +2348,42 @@ body {
     padding: 0 4px;
 }
 
+/* 提醒条折叠：头部行始终显示（标题 + 计数 + 操作），明细区默认收起 */
+.alert-bar-head {
+    flex: 1 1 100%;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+}
+
+.alert-bar-count {
+    color: var(--text-3);
+    font-size: 11px;
+}
+
+.alert-bar-toggle {
+    margin-left: auto;
+    padding: 0;
+}
+
+/* 免税提醒头部有两个操作：明细按钮靠右，展开/收起紧跟其后 */
+.tax-exempt-alerts .tax-exempt-more {
+    margin-left: auto;
+}
+
+.tax-exempt-alerts .alert-bar-toggle {
+    margin-left: 0;
+}
+
+.alert-bar-body {
+    flex: 1 1 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+}
+
 .target-alerts {
     display: flex;
     flex-wrap: wrap;
@@ -2824,5 +2860,10 @@ body {
 
     .tax-exempt-alert {
         padding: 2px 7px;
+    }
+
+    /* 窄屏：提醒条头部在标题过长时允许换行，展开/收起按钮仍靠右 */
+    .alert-bar-head {
+        gap: 4px 6px;
     }
 }

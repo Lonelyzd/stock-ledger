@@ -387,8 +387,12 @@
                 annualTargetSaving: false,
                 annualTargetInput: null,
                 /* 持有页顶部概览（年度目标 / 12 月收息 / 市场分布）展开状态：
-                   桌面默认展开；窄屏默认收起，避免概览把持仓表格推到首屏之外 */
-                holdingsBoardOpen: window.innerWidth > 768,
+                   默认收起，避免概览挤压下方持仓表格；需要时点击标题栏「展开」查看 */
+                holdingsBoardOpen: false,
+                /* 止盈止损提醒 / 可免税卖出提醒的展开状态：默认收起，
+                   提醒条数多时只显示标题行，避免挤压下方持仓表格；点击标题栏「展开」查看明细 */
+                targetAlertsOpen: false,
+                taxExemptAlertsOpen: false,
                 /* 年度分红测算明细弹窗 */
                 forecastDialogVisible: false,
                 /* 分红覆盖目标维护弹窗 */
