@@ -502,9 +502,9 @@
                     </span>
                 </div>
 
-                <!-- 分红税豁免提醒：当前持仓中，持股已严格超过 1 年（卖出可免分红税）或无任何分红记录（剩余持仓全部免税）的股票；已清仓分段不显示 -->
+                <!-- 分红税豁免提醒：当前持仓中，含有可免税卖出股数（未参与过分红的股份，或参与过分红且持股已严格超过 1 年）的股票；已清仓分段不显示 -->
                 <div class="tax-exempt-alerts" v-if="holdingStatus !== 'closed' && !loading && taxExemption && taxExemption.exemptStockCount > 0">
-                    <span class="tax-exempt-alerts-title"><i class="el-icon-circle-check"></i>可免税卖出（持股已超 1 年或无分红记录）</span>
+                    <span class="tax-exempt-alerts-title"><i class="el-icon-circle-check"></i>可免税卖出（未参与分红 / 持股已超 1 年）</span>
                     <span v-for="s in exemptStocks" :key="'exempt-' + s.stockId" class="tax-exempt-alert"
                           title="点击查看该股分红税豁免明细" @click="openStockDetailById(s.stockId)">
                         <b>{{ s.name }}</b>{{ qty(s.exemptShares) }} 股
@@ -731,7 +731,7 @@
                     <el-table-column v-if="holdingStatus !== 'closed'" label="可免税" width="96" align="right">
                         <template slot-scope="scope">
                             <span v-if="taxExemptionByStockId[scope.row.id] && taxExemptionByStockId[scope.row.id].exemptShares > 0"
-                                  class="exempt-link" title="该部分持仓卖出可免分红税（持股已超 1 年，或该股无任何分红记录）；点击查看明细"
+                                  class="exempt-link" title="该部分持仓卖出可免分红税（未参与过分红的股份，或参与分红且持股已超 1 年）；点击查看明细"
                                   @click="openTaxExemptionDialog">
                                 {{ qty(taxExemptionByStockId[scope.row.id].exemptShares) }} 股
                             </span>
@@ -992,10 +992,10 @@
                                 <el-button type="text" size="mini" @click="openTaxExemptionDialog">分红税明细</el-button>
                             </span>
                             <span class="detail-hint" v-if="activeTaxExemption.noDividendRecord">
-                                无分红记录 · 当前剩余持仓全部免征（卖出无股息红利税）{{ activeTaxExemption.lastExDate ? ' · 最近除权日 ' + activeTaxExemption.lastExDate : '' }}
+                                无分红记录 · 当前剩余持仓全部免征（卖出无股息红利税）
                             </span>
                             <span class="detail-hint" v-else>
-                                ≤ 1 个月 {{ qty(activeTaxExemption.shortTermShares) }} 股（20%） · &gt; 1 个月且 ≤ 1 年 {{ qty(activeTaxExemption.midTermShares) }} 股（10%） · &gt; 1 年 {{ qty(activeTaxExemption.exemptShares) }} 股（免征）{{ activeTaxExemption.lastExDate ? ' · 最近除权日 ' + activeTaxExemption.lastExDate : '' }}
+                                ≤ 1 个月 {{ qty(activeTaxExemption.shortTermShares) }} 股（20%） · &gt; 1 个月且 ≤ 1 年 {{ qty(activeTaxExemption.midTermShares) }} 股（10%） · &gt; 1 年 {{ qty(activeTaxExemption.exemptShares - activeTaxExemption.notEntitledShares) }} 股（免征）<template v-if="activeTaxExemption.notEntitledShares > 0"> · 未参与分红 {{ qty(activeTaxExemption.notEntitledShares) }} 股（免征）</template>{{ activeTaxExemption.lastExDate ? ' · 最近除权日 ' + activeTaxExemption.lastExDate : '' }}
                             </span>
                         </div>
                     </div>
@@ -2205,7 +2205,7 @@
         <template v-if="taxExemption">
             <div class="forecast-summary">
                 <div class="forecast-cell">
-                    <span class="muted">可免税卖出股数（持股 &gt; 1 年 / 无分红记录）</span>
+                    <span class="muted">可免税卖出股数（未参与分红 / 持股 &gt; 1 年）</span>
                     <b class="pos">{{ qty(taxExemption.totals.exemptShares) }} 股</b>
                 </div>
                 <div class="forecast-cell">
@@ -2224,7 +2224,8 @@
             <p class="muted tax-exempt-tip">
                 基准日 {{ taxExemption.today }}。税率：持股 ≤ 1 个月 20%；&gt; 1 个月且 ≤ 1 年 10%；&gt; 1 年免征。
                 按 FIFO 逐笔还原每批买入日期，以除权日为判定时点（除权日当天买入不享有、当天卖出仍享有）；
-                除权日缺失时回退到账日判定。<b>整只股票没有任何分红记录时不涉及股息红利税，当前剩余持仓全部计入可免税卖出，不受持股满 1 年限制</b>（批次档位记为「免征」并以「无分红记录」标注）。
+                除权日缺失时回退到账日判定。<b>只有参与过分红的股份才涉及股息红利税</b>：除权日之后买入、或当时未被分红覆盖的股份卖出不计税，
+                全部计入可免税卖出（不受持股满 1 年限制，批次「参与分红股数」为 0 时档位记为「免征」）；整只股票无任何分红记录时剩余持仓自然全部免税。
                 金额按原币种统计，不做汇率折算。
             </p>
             <el-table :data="taxExemptionRows" size="mini" max-height="460" class="forecast-table tax-exempt-table" row-key="stockId">
@@ -2293,16 +2294,21 @@
                             <el-table :data="props.row.batches" size="mini" border class="tax-exempt-subtable"
                                       empty-text="当前无持仓">
                                 <el-table-column label="买入日期" width="120" prop="buyDate"></el-table-column>
-                                <el-table-column label="剩余股数" width="110" align="right">
+                                <el-table-column label="剩余股数" width="96" align="right">
                                     <template slot-scope="scope">{{ qty(scope.row.remainingQty) }}</template>
                                 </el-table-column>
-                                <el-table-column label="已持有天数" width="110" align="right">
+                                <el-table-column label="参与分红" width="96" align="right">
+                                    <template slot-scope="scope">
+                                        <span :class="scope.row.entitledQty > 0 ? 'tax-warn' : 'muted'" :title="scope.row.entitledQty > 0 ? '该部分股份参与过分红，卖出时按持股期限计税' : '该批股份未参与分红，卖出不涉及股息红利税'">{{ qty(scope.row.entitledQty) }}</span>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="已持有天数" width="96" align="right">
                                     <template slot-scope="scope">{{ scope.row.holdingDays }} 天</template>
                                 </el-table-column>
                                 <el-table-column label="按今日档位">
                                     <template slot-scope="scope">
                                         <el-tag size="mini" :type="tierTag(scope.row.tier)" disable-transitions>{{ tierShortText(scope.row.tier) }}</el-tag>
-                                        <span class="muted"> {{ props.row.noDividendRecord ? '无分红记录 · 全部持仓卖出无红利税' : tierText(scope.row.tier) }}</span>
+                                        <span class="muted"> {{ scope.row.entitledQty === 0 ? '未参与分红 · 卖出无红利税' : tierText(scope.row.tier) }}</span>
                                     </template>
                                 </el-table-column>
                             </el-table>

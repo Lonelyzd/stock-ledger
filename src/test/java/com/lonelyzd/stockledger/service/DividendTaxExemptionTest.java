@@ -222,7 +222,7 @@ class DividendTaxExemptionTest {
         buy(s, "2026-11-17", 100); // 已超 1 个月 → 10% 档
         buy(s, "2026-11-18", 100); // 恰好满 1 个月 → 20% 档
         buy(s, "2026-12-01", 100); // ≤ 1 个月 → 20% 档
-        /* 只要该股票存在任意一笔分红记录，就按持股期限分档（无分红记录的股票才全部持仓免税） */
+        /* 分红覆盖除权当时持有的全部 500 股（5 个批次均参与分红），用于验证按 today 分档的原口径 */
         dividend(s, "2026-12-10", "2026-12-15", "1.00", 500, null);
 
         DividendTaxExemptionResponse res = service.taxExemption(aliceId, TODAY);
@@ -230,7 +230,9 @@ class DividendTaxExemptionTest {
 
         assertEquals(500, r.quantity());
         assertTrue(r.hasOpenPosition());
-        assertEquals(100, r.exemptShares());
+        assertFalse(r.noDividendRecord());
+        assertEquals(100, r.exemptShares()); // 仅 2025-12-17 批（已超 1 年）免税
+        assertEquals(0, r.notEntitledShares()); // 5 个批次均参与过分红
         assertEquals(200, r.midTermShares()); // 2025-12-18 恰好满 1 年 + 2026-11-17 已超 1 个月
         assertEquals(200, r.shortTermShares()); // 2026-11-18 恰好满 1 个月 + 2026-12-01
         assertEquals(5, r.batches().size());
@@ -238,18 +240,23 @@ class DividendTaxExemptionTest {
         DividendTaxExemptionResponse.BatchRow first = r.batches().get(0);
         assertEquals("2025-12-17", first.buyDate());
         assertEquals(100, first.remainingQty());
+        assertEquals(100, first.entitledQty());
         assertEquals(366, first.holdingDays()); // 2025-12-17 → 2026-12-18 跨过 2026-12-17
         assertEquals("exempt", first.tier());
         assertTrue(first.exemptByToday());
 
         DividendTaxExemptionResponse.BatchRow second = r.batches().get(1);
         assertEquals("2025-12-18", second.buyDate());
+        assertEquals(100, second.remainingQty());
+        assertEquals(100, second.entitledQty());
         assertEquals(365, second.holdingDays());
         assertEquals("mid", second.tier());
         assertFalse(second.exemptByToday());
 
         DividendTaxExemptionResponse.BatchRow last = r.batches().get(4);
         assertEquals("2026-12-01", last.buyDate());
+        assertEquals(100, last.remainingQty());
+        assertEquals(100, last.entitledQty());
         assertEquals(17, last.holdingDays());
         assertEquals("short", last.tier());
         assertFalse(last.exemptByToday());
@@ -358,6 +365,164 @@ class DividendTaxExemptionTest {
         assertEquals(0, res.exemptStockCount());
         assertEquals(0, res.totals().exemptShares());
         assertEquals(new BigDecimal("20.00"), r.dividends().get(0).estimatedTax());
+    }
+
+    @Test
+    @DisplayName("建设银行场景：11-30 买入 100 参与分红、12-14 再买 100 未参与分红，未参与部分不计税")
+    void partialDividendCoverageOnlyEntitledSharesTaxed() {
+        long s = stock(aliceId, "CCB", "CNY");
+        buy(s, "2026-11-30", 100); // 除权日 2026-12-11 时持有 → 参与分红
+        dividend(s, "2026-12-11", "2026-12-11", "0.201", 100, "0");
+        buy(s, "2026-12-14", 100); // 除权日之后买入 → 未参与分红
+
+        DividendTaxExemptionResponse res = service.taxExemption(aliceId, TODAY);
+        DividendTaxExemptionResponse.StockRow r = row(res, "CCB");
+
+        assertEquals(200, r.quantity());
+        assertFalse(r.noDividendRecord());
+        assertEquals(100, r.exemptShares()); // 12-14 批未参与分红 → 全部免税
+        assertEquals(100, r.notEntitledShares());
+        assertEquals(0, r.midTermShares());
+        assertEquals(100, r.shortTermShares()); // 11-30 批参与分红，≤ 1 个月 → 20% 档
+        assertEquals(2, r.batches().size());
+
+        DividendTaxExemptionResponse.BatchRow b1 = r.batches().get(0);
+        assertEquals("2026-11-30", b1.buyDate());
+        assertEquals(100, b1.remainingQty());
+        assertEquals(100, b1.entitledQty());
+        assertEquals(18, b1.holdingDays());
+        assertEquals("short", b1.tier());
+        assertFalse(b1.exemptByToday());
+
+        DividendTaxExemptionResponse.BatchRow b2 = r.batches().get(1);
+        assertEquals("2026-12-14", b2.buyDate());
+        assertEquals(100, b2.remainingQty());
+        assertEquals(0, b2.entitledQty());
+        assertEquals(4, b2.holdingDays());
+        assertEquals("exempt", b2.tier());
+        assertTrue(b2.exemptByToday());
+
+        DividendTaxExemptionResponse.DividendRow d = r.dividends().get(0);
+        assertEquals(100, d.tier1Shares());
+        assertEquals(new BigDecimal("4.02"), d.estimatedTax()); // 100 × 0.201 × 20%
+        assertEquals(new BigDecimal("0.00"), d.taxSaved());
+
+        assertEquals(1, res.exemptStockCount());
+        assertEquals(100, res.totals().exemptShares());
+    }
+
+    @Test
+    @DisplayName("同一批次部分参与分红：卖出按 FIFO 先消耗已参与分红的股份")
+    void sameLotPartlyEntitled() {
+        long s = stock(aliceId, "SAME", "CNY");
+        buy(s, "2026-11-02", 200);
+        dividend(s, "2026-11-20", "2026-12-05", "1.00", 100, null); // 只覆盖 100 股
+        sell(s, "2026-12-01", 100); // FIFO 扣掉该批次前缀（即参与过分红的 100 股），剩余 100 股未参与分红
+
+        DividendTaxExemptionResponse res = service.taxExemption(aliceId, TODAY);
+        DividendTaxExemptionResponse.StockRow r = row(res, "SAME");
+
+        assertEquals(100, r.quantity());
+        assertEquals(100, r.exemptShares());
+        assertEquals(100, r.notEntitledShares());
+        assertEquals(0, r.shortTermShares());
+        assertEquals(0, r.midTermShares());
+        assertEquals(1, r.batches().size());
+        assertEquals("2026-11-02", r.batches().get(0).buyDate());
+        assertEquals(100, r.batches().get(0).remainingQty());
+        assertEquals(0, r.batches().get(0).entitledQty());
+        assertEquals("exempt", r.batches().get(0).tier());
+        assertTrue(r.batches().get(0).exemptByToday());
+        assertEquals(100, res.totals().exemptShares());
+    }
+
+    @Test
+    @DisplayName("老批参与过分红但未满 1 年，新批未参与分红：只有老批按档计税，新批全免")
+    void oldLotEntitledAndNewLotNot() {
+        long s = stock(aliceId, "MIX", "CNY");
+        buy(s, "2025-06-09", 100); // 除权日 2026-06-10 时持股严格 > 1 年 → 分红免征
+        dividend(s, "2026-06-10", "2026-06-25", "2.00", 100, null);
+        buy(s, "2026-11-20", 100); // 除权后买入，未参与分红
+
+        DividendTaxExemptionResponse res = service.taxExemption(aliceId, TODAY);
+        DividendTaxExemptionResponse.StockRow r = row(res, "MIX");
+
+        assertEquals(200, r.quantity());
+        assertEquals(200, r.exemptShares()); // 老批持股 > 1 年免征 + 新批未参与分红
+        assertEquals(100, r.notEntitledShares());
+        assertEquals(0, r.shortTermShares());
+        assertEquals(0, r.midTermShares());
+        assertEquals(2, r.batches().size());
+        assertEquals("exempt", r.batches().get(0).tier());
+        assertEquals(100, r.batches().get(0).entitledQty());
+        assertTrue(r.batches().get(0).exemptByToday());
+        assertEquals("exempt", r.batches().get(1).tier());
+        assertEquals(0, r.batches().get(1).entitledQty());
+        assertTrue(r.batches().get(1).exemptByToday());
+        assertEquals(100, r.exemptDividendShares());
+        assertEquals(200, res.totals().exemptShares());
+    }
+
+    @Test
+    @DisplayName("分红股数超过除权时持仓：只有实际覆盖到的股份视为参与分红，其余未参与")
+    void uncoveredLotNotEntitled() {
+        long s = stock(aliceId, "OVR", "CNY");
+        buy(s, "2026-11-01", 100); // 除权时持有，被分红覆盖
+        dividend(s, "2026-12-01", "2026-12-15", "1.00", 150, null); // 覆盖 100，50 无对应批次
+        buy(s, "2026-12-10", 100); // 除权后买入，未参与分红
+
+        DividendTaxExemptionResponse res = service.taxExemption(aliceId, TODAY);
+        DividendTaxExemptionResponse.StockRow r = row(res, "OVR");
+
+        assertEquals(200, r.quantity());
+        assertEquals(100, r.exemptShares());
+        assertEquals(100, r.notEntitledShares());
+        assertEquals(0, r.shortTermShares());
+        assertEquals(100, r.midTermShares()); // 11-01 批参与分红，已超 1 个月且 ≤ 1 年 → 10% 档
+        DividendTaxExemptionResponse.DividendRow d = r.dividends().get(0);
+        assertEquals(100, d.tier1Shares()); // 除权日 2026-12-01 恰好满 1 个月（含）→ 20% 档
+        assertEquals(0, d.tier2Shares());
+        assertEquals(50, d.unmatchedShares()); // 无对应批次的 50 股按 20% 兜底
+        assertEquals(150, d.tier1Shares() + d.tier2Shares() + d.tier3Shares() + d.unmatchedShares());
+        assertEquals(new BigDecimal("30.00"), d.estimatedTax()); // (100+50)×1×20%
+    }
+
+    @Test
+    @DisplayName("参与过分红的老批未满 1 年：批次 exemptByToday=false，同批未参与分红的股份仍免税")
+    void oldLotEntitledButNotYetExempt() {
+        long s = stock(aliceId, "OLD", "CNY");
+        buy(s, "2026-11-02", 200);
+        dividend(s, "2026-11-20", "2026-12-05", "1.00", 100, null); // 只覆盖前 100 股
+        buy(s, "2026-12-10", 100); // 未参与分红
+
+        DividendTaxExemptionResponse res = service.taxExemption(aliceId, TODAY);
+        DividendTaxExemptionResponse.StockRow r = row(res, "OLD");
+
+        assertEquals(300, r.quantity());
+        assertEquals(200, r.exemptShares()); // 老批未参与分红的 100 股 + 新批 100 股
+        assertEquals(200, r.notEntitledShares());
+        assertEquals(0, r.shortTermShares());
+        assertEquals(100, r.midTermShares()); // 老批参与分红的 100 股，已超 1 个月且 ≤ 1 年 → 10% 档
+        assertEquals(2, r.batches().size());
+
+        DividendTaxExemptionResponse.BatchRow b1 = r.batches().get(0);
+        assertEquals("2026-11-02", b1.buyDate());
+        assertEquals(200, b1.remainingQty());
+        assertEquals(100, b1.entitledQty());
+        assertEquals(46, b1.holdingDays());
+        assertEquals("mid", b1.tier());
+        assertFalse(b1.exemptByToday());
+
+        DividendTaxExemptionResponse.BatchRow b2 = r.batches().get(1);
+        assertEquals("2026-12-10", b2.buyDate());
+        assertEquals(100, b2.remainingQty());
+        assertEquals(0, b2.entitledQty());
+        assertEquals(8, b2.holdingDays());
+        assertEquals("exempt", b2.tier());
+        assertTrue(b2.exemptByToday());
+
+        assertEquals(1, res.exemptStockCount());
+        assertEquals(200, res.totals().exemptShares());
     }
 
     @Test

@@ -21,13 +21,18 @@ import java.util.Map;
  * （{@code exDate ≤ buyDate.plusMonths(1)} → 20%；{@code exDate ≤ buyDate.plusYears(1)} → 10%；
  * 更早买入 → 0%），并按分红股数 FIFO 顺序覆盖各批次（不足部分按「无买入记录」兜底，按最高档 20% 计）。
  *
- * <p><b>当前可免税卖出股数</b>（{@code exemptShares} 等）：以 {@code today} 为基准，
- * FIFO 队列中剩余批次里 {@code today} 已晚于 {@code buyDate.plusYears(1)}（即持股严格超过 1 年）的股数合计；
- * 已清仓股票为 0，但历史分红判定仍会列出。
+ * <p><b>当前可免税卖出股数</b>（{@code exemptShares} 等）：以 {@code today} 为基准，由两部分组成：
+ * <ul>
+ *   <li><b>未参与过分红的股份</b>（买入时不在任何一笔分红的除权日持仓内，或当时持仓已被更早批次覆盖）：
+ *       卖出不涉及股息红利税，<b>全部计入 {@code exemptShares}</b>，不受持股满 1 年限制；</li>
+ *   <li><b>参与过分红的股份</b>：{@code today} 已晚于 {@code buyDate.plusYears(1)}（持股严格超过 1 年）的股数
+ *       计入 {@code exemptShares}；恰好满 1 年归 {@code midTermShares}（10% 档），≤ 1 个月归 {@code shortTermShares}（20% 档）。</li>
+ * </ul>
+ * 已清仓股票 {@code exemptShares = 0}，但历史分红判定仍会列出。
  *
- * <p><b>无分红记录股票</b>：整只股票没有任何分红记录时，不存在股息红利税扣缴问题，其当前剩余持仓
- * 全部计入 {@code exemptShares}（不受持股满 1 年限制，{@code shortTermShares / midTermShares} 均为 0，
- * 批次档位统一为 {@code "exempt"}），并以 {@code noDividendRecord=true} 标记。
+ * <p><b>无分红记录股票</b>：整只股票没有任何分红记录时，所有剩余持仓都属于「未参与分红」，全部计入
+ * {@code exemptShares}（{@code shortTermShares / midTermShares} 均为 0，批次档位统一为 {@code "exempt"}），
+ * 并以 {@code noDividendRecord=true} 标记。
  *
  * <p>金额、股数按原币种统计，不做汇率折算；如需汇总按币种分组（{@code Map<currency, value>}）。
  */
@@ -77,13 +82,15 @@ public record DividendTaxExemptionResponse(
             /** 当前持仓股数（FIFO 回放后的剩余合计） */
             long quantity,
             boolean hasOpenPosition,
-            /** 整只股票没有任何分红记录时为 true：剩余持仓全部计入 exemptShares（卖出无股息红利税） */
+            /** 整只股票没有任何分红记录时为 true：剩余持仓全部未参与分红，全部计入 exemptShares */
             boolean noDividendRecord,
-            /** 当前可免税卖出股数（today 基准，持股严格 > 1 年的剩余 FIFO 批次股数；无分红记录时为全部剩余持仓） */
+            /** 当前可免税卖出股数 = 未参与分红的剩余股数 + 参与过分红且持股严格 > 1 年的剩余股数 */
             long exemptShares,
-            /** 当前剩余批次中持股 ≤ 1 个月的股数（卖出将按 20% 档；无分红记录时恒为 0） */
+            /** 当前剩余持仓中「未参与过分红」的股数（卖出不涉及股息红利税，恒计入 exemptShares） */
+            long notEntitledShares,
+            /** 当前剩余批次中参与过分红、持股 ≤ 1 个月的股数（卖出将按 20% 档） */
             long shortTermShares,
-            /** 当前剩余批次中持股 > 1 个月且 ≤ 1 年的股数（卖出将按 10% 档；无分红记录时恒为 0） */
+            /** 当前剩余批次中参与过分红、持股 > 1 个月且 ≤ 1 年的股数（卖出将按 10% 档） */
             long midTermShares,
             /** 逐笔分红税前金额合计（估算按原币种） */
             BigDecimal dividendGross,
@@ -141,14 +148,17 @@ public record DividendTaxExemptionResponse(
     /**
      * 当前剩余持仓的一个 FIFO 批次（买入日期 + 剩余股数 + 截至今天的持有期限档位）。
      *
+     * @param entitledQty  该剩余批次中「参与过分红」的股数（前缀部分）；{@code remainingQty - entitledQty} 股未参与分红，卖出不计税
      * @param holdingDays  截至 today 的持有自然日数
-     * @param tier         截至 today 的档位：{@code "exempt"}（严格 > 1 年；无分红记录股票的所有批次）/ {@code "mid"}（> 1 个月且 ≤ 1 年）/ {@code "short"}（≤ 1 个月）
-     * @param exemptByToday 该批次截至 today 卖出是否可免分红税（严格超过 1 年，或整只股票无分红记录）
+     * @param tier         截至 today 的档位：{@code "exempt"}（严格 > 1 年，或该批次未参与分红）/ {@code "mid"}（> 1 个月且 ≤ 1 年）/ {@code "short"}（≤ 1 个月）
+     * @param exemptByToday 该批次截至 today 卖出是否可免分红税（未参与分红，或参与分红且严格超过 1 年）
      */
     public record BatchRow(
             String buyDate,
             long remainingQty,
             long holdingDays,
+            /** 该剩余批次中参与过分红的股数（前缀部分）；为 0 表示整批未参与分红 */
+            long entitledQty,
             String tier,
             boolean exemptByToday) {
     }

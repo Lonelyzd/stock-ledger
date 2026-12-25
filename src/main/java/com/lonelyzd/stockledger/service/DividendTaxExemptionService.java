@@ -34,11 +34,16 @@ import java.util.TreeMap;
  *       并标记 {@code dateAssumed=true}；两者都无法解析时按最高档 20% 兜底。</li>
  *   <li>分红股数按 FIFO 顺序覆盖当时仍持有的批次（先覆盖最早买入的批次），覆盖不足的部分
  *       计入 {@code unmatchedShares} 并按 20% 兜底。</li>
- *   <li>当前可免税卖出股数（{@code exemptShares}）以 {@code today} 为基准：剩余 FIFO 批次中
- *       {@code today} 严格晚于 {@code buyDate.plusYears(1)} 的股数；恰好满 1 年仍按 10% 档（{@code midTermShares}）。
- *       <b>例外</b>：整只股票没有任何分红记录时，不存在股息红利税扣缴问题，其当前剩余持仓全部计入
- *       {@code exemptShares}（不受持股满 1 年限制，{@code shortTermShares / midTermShares} 均为 0，
- *       批次档位统一为 {@code "exempt"}），并以 {@code noDividendRecord=true} 标记。</li>
+ *   <li>当前可免税卖出股数（{@code exemptShares}）以 {@code today} 为基准，由两部分组成：
+ *       <ul>
+ *         <li><b>未参与过分红的股份</b>（买入日在所有除权日之后、或除权当时尚未持有、或当时持仓已被更早批次覆盖）：
+ *             卖出不涉及股息红利税，<b>全部计入 {@code exemptShares}</b>，不受持股满 1 年限制
+ *             （批次档位为 {@code "exempt"}、{@code dividendReceived=false}，并计入 {@code notEntitledShares}）；</li>
+ *         <li><b>参与过分红的股份</b>：按 {@code today} 判定，{@code today} 严格晚于 {@code buyDate.plusYears(1)}
+ *             才计入 {@code exemptShares}；恰好满 1 年仍按 10% 档（{@code midTermShares}），
+ *             ≤ 1 个月归 {@code shortTermShares}（20% 档）。</li>
+ *       </ul>
+ *       整只股票没有任何分红记录时，所有剩余持仓都属于「未参与分红」，全部免税，并以 {@code noDividendRecord=true} 标记。</li>
  * </ul>
  */
 @Service
@@ -141,6 +146,9 @@ public class DividendTaxExemptionService {
         long exemptDividendShares = 0;
         String lastExDate = null;
         LocalDate lastExLocal = null;
+        /* 分红覆盖事件：有效判定时点 → 本次分红股数；时点无法解析的单独记录，回放结束后按 FIFO 保守覆盖 */
+        List<Event> events = new ArrayList<>();
+        long undatedDividendQty = 0;
 
         for (Dividend d : dividends) {
             LocalDate exLocal = parse(d.exDate());
@@ -164,9 +172,11 @@ public class DividendTaxExemptionService {
 
             if (quantity > 0) {
                 if (judge == null) {
-                    /* 除权日与到账日都无法解析：无法判定持有期，整笔按 20% 兜底 */
+                    /* 除权日与到账日都无法解析：无法判定持有期，整笔按 20% 兜底；
+                     * 当前持仓侧同样无法判断哪些股份参与过本次分红，回放结束后按 FIFO 保守视为参与过分红 */
                     unmatched = quantity;
                     dateAssumed = true;
+                    undatedDividendQty += quantity;
                 } else {
                     Deque<Lot> entitled = lotsAt(dated, judge);
                     long remaining = quantity;
@@ -184,6 +194,11 @@ public class DividendTaxExemptionService {
                         remaining -= take;
                     }
                     unmatched = remaining;
+                    /* 除权时点当时持有、且被本次分红覆盖到的股数 = quantity − unmatched */
+                    long covered = quantity - unmatched;
+                    if (covered > 0) {
+                        events.add(new Event(judge, covered));
+                    }
                 }
             }
 
@@ -220,32 +235,92 @@ public class DividendTaxExemptionService {
                 }, Comparator.nullsLast(Comparator.reverseOrder()))
                 .thenComparing(DividendTaxExemptionResponse.DividendRow::dividendId, Comparator.nullsLast(Comparator.reverseOrder())));
 
-        /* 当前剩余批次：回放全部交易（不限日期），得到截至今天的 FIFO 队列。
-         * 没有分红记录的股票不涉及股息红利税，剩余持仓全部视为可免税卖出，不受持股满 1 年限制。 */
+        /* 当前剩余批次：按时间顺序单次回放「交易 + 分红覆盖事件」，维护每个批次的剩余股数与
+         * 其中「参与过分红」的前缀股数（entitledHead）。只有参与过分红的股份才涉及股息红利税：
+         * 剩余批次中 entitled 股按持股期限分档（today 严格超过 1 年才免征），其余 qty − entitled 股
+         * 从未参与分红，卖出不涉及股息红利税，全部计入 exemptShares，不受持股满 1 年限制。
+         * 整只股票没有任何分红记录时 entitled 恒为 0，所有持仓自然全部免税。 */
         boolean noDividendRecord = dividends.isEmpty();
-        Deque<Lot> current = lotsAt(dated, null);
+        Deque<Lot> current = new ArrayDeque<>();
+        List<Event> timeline = new ArrayList<>(events);
+        if (undatedDividendQty > 0) {
+            /* 判定时点无法解析的分红：保守按 FIFO 覆盖，视为在全部交易之后发生 */
+            timeline.add(new Event(null, undatedDividendQty));
+        }
+        timeline.sort(Comparator.comparing((Event e) -> e.date, Comparator.nullsLast(Comparator.naturalOrder())));
+        int tradePos = 0;
+        int eventPos = 0;
+        while (tradePos < dated.size() || eventPos < timeline.size()) {
+            Event ev = eventPos < timeline.size() ? timeline.get(eventPos) : null;
+            DatedTrade tr = tradePos < dated.size() ? dated.get(tradePos) : null;
+            /* 同一日期先处理交易（除权日当天买入不享有、当天卖出仍享有），再处理该日的分红覆盖 */
+            boolean tradeFirst = tr != null && (ev == null || ev.date == null || !tr.date.isAfter(ev.date));
+            if (tradeFirst) {
+                if (SIDE_BUY.equals(tr.side)) {
+                    current.addLast(new Lot(tr.date, tr.quantity));
+                } else if (SIDE_SELL.equals(tr.side)) {
+                    long remaining = tr.quantity;
+                    while (remaining > 0 && !current.isEmpty()) {
+                        Lot head = current.peekFirst();
+                        long take = Math.min(remaining, head.remainingQty);
+                        head.remainingQty -= take;
+                        head.entitledHead = Math.max(0, head.entitledHead - take);
+                        remaining -= take;
+                        if (head.remainingQty <= 0) {
+                            current.pollFirst();
+                        }
+                    }
+                }
+                tradePos++;
+            } else {
+                long cover = ev.qty;
+                for (Lot lot : current) {
+                    if (cover <= 0) {
+                        break;
+                    }
+                    long uncovered = lot.remainingQty - lot.entitledHead;
+                    long add = Math.min(cover, uncovered);
+                    lot.entitledHead += add;
+                    cover -= add;
+                }
+                eventPos++;
+            }
+        }
+
         List<DividendTaxExemptionResponse.BatchRow> batches = new ArrayList<>();
         long quantity = 0;
         long exemptShares = 0;
         long shortTermShares = 0;
         long midTermShares = 0;
+        long notEntitledShares = 0;
         for (Lot lot : current) {
             long qty = lot.remainingQty;
             if (qty <= 0) {
                 continue;
             }
-            String tier = noDividendRecord ? TIER_EXEMPT : tierAt(lot.buyDate, today);
+            long entitled = Math.min(qty, lot.entitledHead);
+            long notEntitled = qty - entitled;
             long days = ChronoUnit.DAYS.between(lot.buyDate, today);
-            boolean exempt = noDividendRecord || TIER_EXEMPT.equals(tier);
-            batches.add(new DividendTaxExemptionResponse.BatchRow(
-                    lot.buyDate.toString(), qty, days, tier, exempt));
             quantity += qty;
-            if (exempt) {
-                exemptShares += qty;
-            } else if (TIER_SHORT.equals(tier)) {
-                shortTermShares += qty;
+            notEntitledShares += notEntitled;
+            /* 未参与分红的部分卖出不涉及股息红利税，恒计入可免税 */
+            exemptShares += notEntitled;
+            /* 同一批次若同时含「参与过分红」与「未参与分红」的股份，按整批一行列出：
+             * tier 取参与分红部分的档位（entitled=0 时固定 exempt），exemptByToday 为整批均可免税时才为 true */
+            if (entitled > 0) {
+                String tier = tierAt(lot.buyDate, today);
+                batches.add(new DividendTaxExemptionResponse.BatchRow(
+                        lot.buyDate.toString(), qty, days, entitled, tier, TIER_EXEMPT.equals(tier)));
+                if (TIER_EXEMPT.equals(tier)) {
+                    exemptShares += entitled;
+                } else if (TIER_SHORT.equals(tier)) {
+                    shortTermShares += entitled;
+                } else {
+                    midTermShares += entitled;
+                }
             } else {
-                midTermShares += qty;
+                batches.add(new DividendTaxExemptionResponse.BatchRow(
+                        lot.buyDate.toString(), qty, days, 0, TIER_EXEMPT, true));
             }
         }
 
@@ -253,7 +328,7 @@ public class DividendTaxExemptionService {
                 stock.id(), stock.code(), stock.name(), stock.market(),
                 normalizeCurrency(stock.currency()), stock.group(),
                 quantity, quantity > 0, noDividendRecord,
-                exemptShares, shortTermShares, midTermShares,
+                exemptShares, notEntitledShares, shortTermShares, midTermShares,
                 totalGross.setScale(2, RoundingMode.HALF_UP),
                 totalEstimated.setScale(2, RoundingMode.HALF_UP),
                 totalSaved.setScale(2, RoundingMode.HALF_UP),
@@ -359,6 +434,8 @@ public class DividendTaxExemptionService {
     private static final class Lot {
         final LocalDate buyDate;
         long remainingQty;
+        /** 该剩余批次中「参与过分红」的前缀股数（FIFO 卖出先消耗这部分） */
+        long entitledHead;
 
         Lot(LocalDate buyDate, long remainingQty) {
             this.buyDate = buyDate;
@@ -375,6 +452,17 @@ public class DividendTaxExemptionService {
             this.date = date;
             this.side = side;
             this.quantity = quantity;
+        }
+    }
+
+    /** 一次分红覆盖事件：在 {@code date}（除权日，回退到账日）当时持有、且被该次分红覆盖的股数 */
+    private static final class Event {
+        final LocalDate date;
+        final long qty;
+
+        Event(LocalDate date, long qty) {
+            this.date = date;
+            this.qty = qty;
         }
     }
 }
