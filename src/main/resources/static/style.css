@@ -1457,6 +1457,14 @@ body {
     margin-left: 4px;
 }
 
+/* 每股成本下方的较上次差价：4 位小数带符号，正数红、负数绿复用 .pos / .neg */
+.cost-delta {
+    margin-top: 2px;
+    font-size: 11px;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+
 .cost-history-table .cost-row-current td {
     background: #EEF8F1 !important;
 }

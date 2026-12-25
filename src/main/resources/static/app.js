@@ -3790,6 +3790,25 @@
             costRowClass: function (context) {
                 return context && context.row && context.row.current ? 'cost-row-current' : '';
             },
+            /* 每股成本差价文案：4 位小数带正负号，正数红、负数绿由 pnlClass 决定。
+               未提供差价（首笔、清仓、清仓后重新买入首笔）返回空字符串，单元格只显示成本值。 */
+            costDeltaText: function (value) {
+                var number = toNumber(value);
+                if (number === null) {
+                    return '';
+                }
+                var text = Math.abs(number).toLocaleString('zh-CN', {
+                    minimumFractionDigits: 4,
+                    maximumFractionDigits: 4
+                });
+                if (number > 0) {
+                    return '+' + text;
+                }
+                if (number < 0) {
+                    return '-' + text;
+                }
+                return text;
+            },
 
             /* ---------- 模拟加仓 / 减仓 ---------- */
             openSimulateDialog: function (side) {

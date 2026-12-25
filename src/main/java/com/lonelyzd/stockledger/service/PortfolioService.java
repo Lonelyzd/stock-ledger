@@ -107,6 +107,8 @@ public class PortfolioService {
 
         List<CostHistoryResponse.Point> points = new ArrayList<>();
         List<Dividend> dividendPrefix = new ArrayList<>();
+        /* 上一次的每股成本：较上一次的差价基准；清仓点没有成本，基准随之清零（曲线在此断开，重新买入从新起点计） */
+        BigDecimal lastCostPerShare = null;
         int cursor = 0;
         for (int i = 0; i < trades.size(); i++) {
             Trade trade = trades.get(i);
@@ -121,9 +123,11 @@ public class PortfolioService {
                 }
             }
             StockMetrics snapshot = compute(stock, trades.subList(0, i + 1), dividendPrefix, basis);
+            BigDecimal costDelta = costPerShareDelta(snapshot.avgCost(), lastCostPerShare);
+            lastCostPerShare = snapshot.avgCost();
             points.add(new CostHistoryResponse.Point(
                     tradeDate, trade.id(), trade.side(), trade.quantity(), trade.price(),
-                    snapshot.quantity(), snapshot.avgCost(), snapshot.costAmount(),
+                    snapshot.quantity(), snapshot.avgCost(), costDelta, snapshot.costAmount(),
                     snapshot.realizedPnl(), false));
         }
 
@@ -131,11 +135,22 @@ public class PortfolioService {
         String today = LocalDate.now().toString();
         points.add(new CostHistoryResponse.Point(
                 today, null, "current", null, null,
-                current.quantity(), current.avgCost(), current.costAmount(),
-                current.realizedPnl(), true));
+                current.quantity(), current.avgCost(), costPerShareDelta(current.avgCost(), lastCostPerShare),
+                current.costAmount(), current.realizedPnl(), true));
 
         return new CostHistoryResponse(stock.id(), stock.code(), stock.name(), stock.currency(),
                 basis.code(), normalizePrice(stock.currentPrice()), trades.size(), today, points);
+    }
+
+    /**
+     * 本次每股成本较上一次的差价：任一为空时返回 null，否则保留 4 位小数。
+     * 与模拟试算中的 {@code costPerShareDelta} 同口径，避免 0.0001 级别的变化被抹平。
+     */
+    private static BigDecimal costPerShareDelta(BigDecimal current, BigDecimal previous) {
+        if (current == null || previous == null) {
+            return null;
+        }
+        return current.subtract(previous).setScale(4, RoundingMode.HALF_UP);
     }
 
     /** 分红计入成本的时点：优先到账日，缺失时用除权日 */

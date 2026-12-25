@@ -31,6 +31,11 @@ public record CostHistoryResponse(
             BigDecimal price,
             long positionAfter,
             BigDecimal costPerShare,
+            /**
+             * 较上一次每股成本的差价（4 位小数）：本次 costPerShare − 上一行 costPerShare。
+             * 首笔交易、本次清仓（无每股成本）以及清仓后重新买入的首笔均为 null，与折线断开一致。
+             */
+            BigDecimal costPerShareDelta,
             BigDecimal costAmount,
             BigDecimal realizedPnl,
             boolean current) {

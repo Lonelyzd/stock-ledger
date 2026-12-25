@@ -154,6 +154,44 @@ class CostHistoryServiceTest {
     }
 
     @Test
+    @DisplayName("每股成本差价：首笔为空，后续为与前一笔成本的差值，当前点与最后一笔一致")
+    void costDeltaAgainstPreviousPoint() {
+        buy("2026-01-05", "5.00", 1000);
+        buy("2026-02-05", "6.00", 1000);
+        sell("2026-03-05", "8.00", 500);
+
+        CostHistoryResponse history = service.costHistory(aliceId, stockId);
+
+        assertNull(tradePoint(history, 0).costPerShareDelta(), "首笔没有上一次成本");
+        assertEquals(0, new BigDecimal("0.5000").compareTo(tradePoint(history, 1).costPerShareDelta()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(tradePoint(history, 2).costPerShareDelta()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(lastPoint(history).costPerShareDelta()));
+        assertEquals(0, new BigDecimal("5.50").compareTo(tradePoint(history, 2).costPerShare()));
+    }
+
+    @Test
+    @DisplayName("每股成本差价：成本下降为负、清仓点为空，清仓后重新买入首笔为空")
+    void costDeltaNegativeAndAfterClear() {
+        prefs.saveCostBasis(aliceId, CostBasis.DILUTED, CREATED_AT);
+        buy("2026-01-05", "10.00", 1000);
+        sell("2026-02-05", "15.00", 500);
+        sell("2026-03-05", "15.00", 500);
+        buy("2026-04-05", "8.00", 100);
+
+        CostHistoryResponse history = service.costHistory(aliceId, stockId);
+
+        /* 10.00 → 5.00（10000 − 7500 = 2500 / 500） */
+        assertEquals(0, new BigDecimal("5.00").compareTo(tradePoint(history, 1).costPerShare()));
+        assertEquals(0, new BigDecimal("-5.0000").compareTo(tradePoint(history, 1).costPerShareDelta()));
+        /* 清仓无每股成本，差价为空 */
+        assertNull(tradePoint(history, 2).costPerShare());
+        assertNull(tradePoint(history, 2).costPerShareDelta());
+        /* 清仓后重新买入：与前一行为空基准比较，首笔差价为空 */
+        assertEquals(0, new BigDecimal("8.00").compareTo(tradePoint(history, 3).costPerShare()));
+        assertNull(tradePoint(history, 3).costPerShareDelta());
+    }
+
+    @Test
     @DisplayName("清仓后没有每股成本，曲线断开；现价缺失时不画参考线")
     void clearPositionBreaksLine() {
         jdbc.update("UPDATE stocks SET current_price = NULL WHERE id = ?", stockId);

@@ -2061,9 +2061,12 @@
                     <el-table-column label="持仓" width="100" align="right">
                         <template slot-scope="scope">{{ money(scope.row.positionAfter, 0) }}</template>
                     </el-table-column>
-                    <el-table-column label="每股成本" width="110" align="right">
+                    <el-table-column label="每股成本" width="120" align="right">
                         <template slot-scope="scope">
-                            <strong v-if="scope.row.costPerShare !== null">{{ money(scope.row.costPerShare, 4) }}</strong>
+                            <template v-if="scope.row.costPerShare !== null">
+                                <strong>{{ money(scope.row.costPerShare, 4) }}</strong>
+                                <div v-if="costDeltaText(scope.row.costPerShareDelta)" class="cost-delta" :class="pnlClass(scope.row.costPerShareDelta)">{{ costDeltaText(scope.row.costPerShareDelta) }}</div>
+                            </template>
                             <span v-else class="muted">—</span>
                         </template>
                     </el-table-column>
