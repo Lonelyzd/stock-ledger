@@ -1645,7 +1645,7 @@
                     <div v-else class="targets-ratio-row">
                         <span class="targets-ratio-prefix">成本 ×</span>
                         <el-input-number v-model="targetsForm.stopProfitRatio" :min="0" :precision="4" :step="0.01"
-                                         controls-position="right" placeholder="如 1.025"
+                                         controls-position="right" placeholder="默认 1.025"
                                          class="targets-ratio-input"></el-input-number>
                     </div>
                     <div class="muted targets-ratio-preview" v-if="targetRatioPreview({ modeField: 'stopProfitMode', ratioField: 'stopProfitRatio' })">
@@ -1666,7 +1666,7 @@
                     <div v-else class="targets-ratio-row">
                         <span class="targets-ratio-prefix">成本 ×</span>
                         <el-input-number v-model="targetsForm.stopLossRatio" :min="0" :precision="4" :step="0.01"
-                                         controls-position="right" placeholder="如 0.92"
+                                         controls-position="right" placeholder="默认 0.975"
                                          class="targets-ratio-input"></el-input-number>
                     </div>
                     <div class="muted targets-ratio-preview" v-if="targetRatioPreview({ modeField: 'stopLossMode', ratioField: 'stopLossRatio' })">
@@ -1676,7 +1676,7 @@
             </el-form-item>
         </el-form>
         <div class="muted annual-target-tip">
-            每侧可选固定金额，或按分红摊薄每股成本的比例（如止盈 1.025、止损 0.92）换算成目标价，二选一。现价达到止盈价或跌破止损价时在「持有」页提醒，并在持仓表显示距触发涨跌幅。留空或填 0 表示不提醒；只做提醒，不影响盈亏与成本核算。
+            每侧可选固定金额，或按分红摊薄每股成本的比例（默认止盈 1.025、止损 0.975）换算成目标价，二选一。现价达到止盈价或跌破止损价时在「持有」页提醒，并在持仓表显示距触发涨跌幅。留空或填 0 表示不提醒；只做提醒，不影响盈亏与成本核算。
         </div>
         <span slot="footer">
             <el-button size="small" @click="targetsDialogVisible = false">取消</el-button>
@@ -1777,13 +1777,13 @@
                     <div v-else class="targets-ratio-row">
                         <span class="targets-ratio-prefix">成本 ×</span>
                         <el-input-number v-model="stockForm.stopProfitRatio" :min="0" :precision="4" :step="0.01"
-                                         controls-position="right" placeholder="如 1.025"
+                                         controls-position="right" placeholder="默认 1.025"
                                          class="targets-ratio-input"></el-input-number>
                     </div>
                     <div class="muted targets-ratio-preview" v-if="targetRatioPreview({ form: 'stock', modeField: 'stopProfitMode', ratioField: 'stopProfitRatio' })">
                         {{ targetRatioPreview({ form: 'stock', modeField: 'stopProfitMode', ratioField: 'stopProfitRatio' }) }}
                     </div>
-                    <div class="muted quote-tip" v-if="stockForm.stopProfitMode === 'ratio'">按分红摊薄每股成本 × 比例换算止盈价（如 1.025），无持仓成本时暂不换算</div>
+                    <div class="muted quote-tip" v-if="stockForm.stopProfitMode === 'ratio'">按分红摊薄每股成本 × 比例换算止盈价（默认 1.025），无持仓成本时暂不换算</div>
                     <div class="muted quote-tip" v-else>现价达到该价位时在「持有」页提示，只做提醒不参与盈亏核算</div>
                 </div>
             </el-form-item>
@@ -1800,13 +1800,13 @@
                     <div v-else class="targets-ratio-row">
                         <span class="targets-ratio-prefix">成本 ×</span>
                         <el-input-number v-model="stockForm.stopLossRatio" :min="0" :precision="4" :step="0.01"
-                                         controls-position="right" placeholder="如 0.92"
+                                         controls-position="right" placeholder="默认 0.975"
                                          class="targets-ratio-input"></el-input-number>
                     </div>
                     <div class="muted targets-ratio-preview" v-if="targetRatioPreview({ form: 'stock', modeField: 'stopLossMode', ratioField: 'stopLossRatio' })">
                         {{ targetRatioPreview({ form: 'stock', modeField: 'stopLossMode', ratioField: 'stopLossRatio' }) }}
                     </div>
-                    <div class="muted quote-tip" v-if="stockForm.stopLossMode === 'ratio'">按分红摊薄每股成本 × 比例换算止损价（如 0.92），无持仓成本时暂不换算</div>
+                    <div class="muted quote-tip" v-if="stockForm.stopLossMode === 'ratio'">按分红摊薄每股成本 × 比例换算止损价（默认 0.975），无持仓成本时暂不换算</div>
                     <div class="muted quote-tip" v-else>现价跌破该价位时在「持有」页提示，只做提醒不参与盈亏核算</div>
                 </div>
             </el-form-item>
@@ -2002,15 +2002,15 @@
             <div class="sim-summary">
                 {{ simResult.side === 'buy' ? '加仓' : '减仓' }} {{ simResult.quantity }} 股 × {{ simResult.price }}，
                 成交金额 {{ money(simResult.amount) }}，费用合计 {{ money(simResult.feeTotal) }}
-                （佣金 {{ money(simResult.commission) }} / 印花税 {{ money(simResult.stampTax) }} / 其他 {{ money(simResult.otherFee) }}）
+                （佣金 {{ money(simResult.commission) }} / 印花税 {{ money(simResult.stampTax) }} / 其他 {{ money(simResult.otherFee) }}；费用对每股成本影响 {{ simFeeCostImpactText }}）
             </div>
             <el-table :data="simRows" size="small" border class="data-table">
-                <el-table-column prop="label" label="指标" width="150"></el-table-column>
+                <el-table-column prop="label" label="指标" width="180"></el-table-column>
                 <el-table-column prop="before" label="模拟前" align="right"></el-table-column>
                 <el-table-column prop="after" label="模拟后" align="right"></el-table-column>
                 <el-table-column prop="delta" label="变化" align="right"></el-table-column>
             </el-table>
-            <p class="muted sim-hint">{{ costBasisLabel }}已含买入费用，可视为保本价；{{ costBasisHint }}</p>
+            <p class="muted sim-hint">{{ costBasisLabel }}已含买入费用，可视为保本价；{{ costBasisHint }}「每股成本变化（含本笔费用）」= 模拟后 − 模拟前每股成本，已扣除本笔佣金 / 印花税 / 其他费用；买入计入成本会抬高成本，摊薄口径卖出时费用冲减回收、也会改变每股成本，加权平均口径卖出不改变每股成本（显示 0.0000）。「费用对每股成本影响」= 含费每股成本 − 同一笔按 0 费用试算的每股成本，仅衡量本笔手续费本身的效应；模拟后清仓时为空。</p>
         </div>
         <span slot="footer">
             <el-button size="small" @click="simulateDialogVisible = false">关闭</el-button>

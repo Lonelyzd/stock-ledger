@@ -80,6 +80,11 @@
     /* 心选到价临近阈值（%）：现价仍高于目标买入价、但差距不超过该值视为「临近」 */
     var WISHLIST_NEAR_PCT = 3;
 
+    /* 止盈止损「成本比例」模式的默认比例：止盈 1.025（+2.5%）、止损 0.975（-2.5%），
+       未配置比例时预填到输入框，用户仍可改成任意值 */
+    var DEFAULT_STOP_PROFIT_RATIO = 1.025;
+    var DEFAULT_STOP_LOSS_RATIO = 0.975;
+
     /* 现价已到买入目标价：目标买入价 − 现价 ≥ 0（现价低于或等于目标买入价） */
     function wishlistBuyHit(row) {
         var gap = row ? toNumber(row.buyGap) : null;
@@ -265,10 +270,10 @@
                     tags: [],
                     stopProfitMode: 'price',
                     stopProfitPrice: null,
-                    stopProfitRatio: null,
+                    stopProfitRatio: DEFAULT_STOP_PROFIT_RATIO,
                     stopLossMode: 'price',
                     stopLossPrice: null,
-                    stopLossRatio: null
+                    stopLossRatio: DEFAULT_STOP_LOSS_RATIO
                 },
                 stockRules: {
                     code: [{ required: true, message: '请填写股票代码', trigger: 'blur' }],
@@ -373,14 +378,14 @@
                 targetsDialogVisible: false,
                 targetsEditingId: null,
                 targetsSaving: false,
-                /* 每侧二选一：price 固定金额 / ratio 按分红摊薄成本的比例（如 1.025） */
+                /* 每侧二选一：price 固定金额 / ratio 按分红摊薄成本的比例（止盈默认 1.025 / 止损默认 0.975） */
                 targetsForm: {
                     stopProfitMode: 'price',
                     stopProfitPrice: null,
-                    stopProfitRatio: null,
+                    stopProfitRatio: DEFAULT_STOP_PROFIT_RATIO,
                     stopLossMode: 'price',
                     stopLossPrice: null,
-                    stopLossRatio: null
+                    stopLossRatio: DEFAULT_STOP_LOSS_RATIO
                 },
                 /* 年度收息目标设置弹窗 */
                 annualTargetDialogVisible: false,
@@ -1159,6 +1164,28 @@
             simMarket: function () {
                 return this.feeMarket(this.activeStock ? this.activeStock.market : 'A股');
             },
+            /* 本笔手续费本身对每股成本的影响：与零费用场景对比，4 位小数，符号由数值正负决定 */
+            simFeeCostImpactText: function () {
+                var result = this.simResult;
+                if (!result) {
+                    return '—';
+                }
+                var value = toNumber(result.feeCostImpact);
+                if (value === null) {
+                    return '—';
+                }
+                var text = Math.abs(value).toLocaleString('zh-CN', {
+                    minimumFractionDigits: 4,
+                    maximumFractionDigits: 4
+                });
+                if (value > 0) {
+                    return '+' + text;
+                }
+                if (value < 0) {
+                    return '-' + text;
+                }
+                return text;
+            },
             /* 模拟结果转成「模拟前 / 模拟后 / 变化」三列，数字格式与页面其他位置保持一致 */
             simRows: function () {
                 var self = this;
@@ -1189,6 +1216,27 @@
                 var priceText = function (value) {
                     return self.money(value, 4);
                 };
+                /* 4 位小数的带符号格式：每股成本变化本身就常在 0.0001 ~ 0.0X 量级，2 位会把变化抹成 0.00 */
+                var priceDeltaText = function (value) {
+                    if (value === null || value === undefined) {
+                        return '—';
+                    }
+                    var number = toNumber(value);
+                    if (number === null) {
+                        return '—';
+                    }
+                    var text = Math.abs(number).toLocaleString('zh-CN', {
+                        minimumFractionDigits: 4,
+                        maximumFractionDigits: 4
+                    });
+                    if (number > 0) {
+                        return '+' + text;
+                    }
+                    if (number < 0) {
+                        return '-' + text;
+                    }
+                    return text;
+                };
                 return [
                     {
                         label: '持仓数量（股）',
@@ -1203,6 +1251,12 @@
                         before: priceText(before.avgCost),
                         after: priceText(after.avgCost),
                         delta: deltaText(result.avgCostDelta)
+                    },
+                    {
+                        label: '每股成本变化（含本笔费用）',
+                        before: priceText(before.avgCost),
+                        after: priceText(after.avgCost),
+                        delta: priceDeltaText(result.costPerShareDelta)
                     },
                     {
                         label: '持仓成本',
@@ -1961,10 +2015,11 @@
                 this.targetsForm = {
                     stopProfitMode: profitRatio !== null ? 'ratio' : 'price',
                     stopProfitPrice: row && profitRatio === null ? toNumber(row.stopProfitPrice) : null,
-                    stopProfitRatio: profitRatio,
+                    /* 未配置比例时预填默认比例，只在该侧切到「成本比例」后才会生效 */
+                    stopProfitRatio: profitRatio !== null ? profitRatio : DEFAULT_STOP_PROFIT_RATIO,
                     stopLossMode: lossRatio !== null ? 'ratio' : 'price',
                     stopLossPrice: row && lossRatio === null ? toNumber(row.stopLossPrice) : null,
-                    stopLossRatio: lossRatio
+                    stopLossRatio: lossRatio !== null ? lossRatio : DEFAULT_STOP_LOSS_RATIO
                 };
                 this.targetsDialogVisible = true;
             },
@@ -3532,10 +3587,12 @@
                     dps: row ? toNumber(row.dps) : null,
                     stopProfitMode: row && toNumber(row.stopProfitRatio) !== null ? 'ratio' : 'price',
                     stopProfitPrice: row && toNumber(row.stopProfitRatio) === null ? toNumber(row.stopProfitPrice) : null,
-                    stopProfitRatio: row ? toNumber(row.stopProfitRatio) : null,
+                    stopProfitRatio: row && toNumber(row.stopProfitRatio) !== null
+                        ? toNumber(row.stopProfitRatio) : DEFAULT_STOP_PROFIT_RATIO,
                     stopLossMode: row && toNumber(row.stopLossRatio) !== null ? 'ratio' : 'price',
                     stopLossPrice: row && toNumber(row.stopLossRatio) === null ? toNumber(row.stopLossPrice) : null,
-                    stopLossRatio: row ? toNumber(row.stopLossRatio) : null
+                    stopLossRatio: row && toNumber(row.stopLossRatio) !== null
+                        ? toNumber(row.stopLossRatio) : DEFAULT_STOP_LOSS_RATIO
                 };
                 self.stockDialogVisible = true;
                 self.$nextTick(function () {

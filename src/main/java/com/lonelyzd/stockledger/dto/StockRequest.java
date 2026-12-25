@@ -54,7 +54,7 @@ public record StockRequest(
         @DecimalMin(value = "0", message = "止盈比例不能为负")
         BigDecimal stopProfitRatio,
 
-        /** 止损比例（按分红摊薄每股成本的倍数，如 0.92），与固定止损价二选一 */
+        /** 止损比例（按分红摊薄每股成本的倍数，前端默认 0.975），与固定止损价二选一 */
         @DecimalMin(value = "0", message = "止损比例不能为负")
         BigDecimal stopLossRatio) {
 

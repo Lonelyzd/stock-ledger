@@ -224,4 +224,93 @@ class PortfolioServiceTest {
         assertEquals(new BigDecimal("3000.00"), m.realizedPnl());
         assertEquals(new BigDecimal("3000.00"), m.totalPnl());
     }
+
+    // ==================== 模拟加仓 / 减仓 ====================
+
+    private com.lonelyzd.stockledger.dto.SimulateResponse simulate(List<Trade> trades,
+                                                                   com.lonelyzd.stockledger.dto.SimulateRequest req) {
+        Stock stock = stock(new BigDecimal("12"));
+        when(repo.findStock(USER, 1L)).thenReturn(Optional.of(stock));
+        when(repo.findTradesByStock(USER, 1L)).thenReturn(trades);
+        return service.simulateTrade(USER, 1L, req);
+    }
+
+    private static com.lonelyzd.stockledger.dto.SimulateRequest manual(String side, String price, long qty,
+                                                                      String commission, String stampTax, String otherFee) {
+        return new com.lonelyzd.stockledger.dto.SimulateRequest(side, new BigDecimal(price), qty,
+                new BigDecimal(commission), new BigDecimal(stampTax), new BigDecimal(otherFee));
+    }
+
+    @Test
+    @DisplayName("模拟加仓（加权平均）：含费每股成本变化与费用本身的影响都保留 4 位小数")
+    void simulateBuyWeightedAverage() {
+        List<Trade> trades = List.of(trade(1, "buy", "10", 100, "5", "0"));
+
+        var result = simulate(trades, manual("buy", "12", 100, "5", "0", "0"));
+
+        /* 含费：买入后 (1005 + 1205) / 200 = 11.0500；模拟前 10.0500 */
+        assertEquals(new BigDecimal("11.0500"), result.after().avgCost());
+        assertEquals(new BigDecimal("1.0000"), result.costPerShareDelta());
+        /* 零费对照：(1005 + 1200) / 200 = 11.0250，含费 − 零费 = 5 / 200 = 0.0250 */
+        assertEquals(new BigDecimal("0.0250"), result.feeCostImpact());
+        assertEquals(new BigDecimal("5.00"), result.commission());
+        assertEquals(new BigDecimal("5.00"), result.feeTotal());
+        assertEquals(200, result.after().quantity());
+    }
+
+    @Test
+    @DisplayName("模拟减仓（加权平均）：卖出不改变每股成本，两项指标均为 0.0000")
+    void simulateSellWeightedAverage() {
+        List<Trade> trades = List.of(trade(1, "buy", "10", 100, "5", "0"));
+
+        var result = simulate(trades, manual("sell", "12", 50, "5", "1", "0"));
+
+        assertEquals(new BigDecimal("10.0500"), result.after().avgCost());
+        assertEquals(new BigDecimal("0.0000"), result.costPerShareDelta());
+        assertEquals(new BigDecimal("0.0000"), result.feeCostImpact());
+    }
+
+    @Test
+    @DisplayName("模拟减仓（摊薄口径）：手续费冲减卖出回收，会抬高剩余每股成本")
+    void simulateSellDiluted() {
+        when(prefs.costBasis(USER)).thenReturn(CostBasis.DILUTED);
+        List<Trade> trades = List.of(trade(1, "buy", "5", 1000, "0", "0"));
+
+        var result = simulate(trades, manual("sell", "8", 500, "5", "0", "0"));
+
+        /* 含费：5000 − (4000 − 5) = 1005，1005 / 500 = 2.0100；零费：1000 / 500 = 2.0000 */
+        assertEquals(new BigDecimal("2.0100"), result.after().avgCost());
+        assertEquals(new BigDecimal("-2.9900"), result.costPerShareDelta());
+        assertEquals(new BigDecimal("0.0100"), result.feeCostImpact());
+    }
+
+    @Test
+    @DisplayName("模拟减仓卖到清仓：每股成本变化与手续费影响均为空")
+    void simulateSellToZero() {
+        List<Trade> trades = List.of(trade(1, "buy", "10", 100, "0", "0"));
+
+        var result = simulate(trades, manual("sell", "12", 100, "5", "0", "0"));
+
+        assertNull(result.after().avgCost());
+        assertNull(result.costPerShareDelta());
+        assertNull(result.feeCostImpact());
+    }
+
+    @Test
+    @DisplayName("模拟加仓走自动费率：默认 A 股佣金最低 5 元 + 过户费，费用对每股成本影响按 4 位小数呈现")
+    void simulateBuyAutoFee() {
+        var req = new com.lonelyzd.stockledger.dto.SimulateRequest("buy", new BigDecimal("10"), 100L, null, null, null);
+
+        var result = simulate(List.of(), req);
+
+        /* 默认 A 股买入：成交额 1000，佣金按万 2.5 算 0.25 不足最低 5 元取 5.00，过户费万 0.1 = 0.01 */
+        assertEquals(new BigDecimal("5.00"), result.commission());
+        assertEquals(new BigDecimal("0.01"), result.otherFee());
+        assertEquals(new BigDecimal("5.01"), result.feeTotal());
+        /* 含费每股成本 (1000 + 5.01) / 100 = 10.0501，零费 10.0000，差 0.0501 */
+        assertEquals(new BigDecimal("10.0501"), result.after().avgCost());
+        assertEquals(new BigDecimal("0.0501"), result.feeCostImpact());
+        /* 模拟前无持仓，每股成本变化无基准 */
+        assertNull(result.costPerShareDelta());
+    }
 }

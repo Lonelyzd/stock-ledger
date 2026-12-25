@@ -66,7 +66,7 @@ public record StockMetrics(
         BigDecimal avgSellPrice,
         /** 止盈比例（按分红摊薄每股成本的倍数，如 1.025）；固定金额模式或未配置时为空 */
         BigDecimal stopProfitRatio,
-        /** 止损比例（按分红摊薄每股成本的倍数，如 0.92）；固定金额模式或未配置时为空 */
+        /** 止损比例（按分红摊薄每股成本的倍数，前端默认 0.975）；固定金额模式或未配置时为空 */
         BigDecimal stopLossRatio,
         /**
          * 分红摊薄每股成本 = (累计买入支出含费 − 累计卖出净收入 − 累计分红净额) ÷ 持股数（4 位小数），

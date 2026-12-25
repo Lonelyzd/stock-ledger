@@ -621,11 +621,25 @@ public class PortfolioService {
         BigDecimal avgCostDelta = after.avgCost() == null || before.avgCost() == null
                 ? null
                 : money(after.avgCost().subtract(before.avgCost()));
+        /* 每股成本变化（已扣本笔手续费）：两端口径一致，差值保留 4 位小数，避免 0.00 级别的变化被抹平 */
+        BigDecimal costPerShareDelta = after.avgCost() == null || before.avgCost() == null
+                ? null
+                : after.avgCost().subtract(before.avgCost()).setScale(4, RoundingMode.HALF_UP);
+        /* 本笔手续费本身对每股成本的影响：同一笔模拟交易按 0 费用再算一次，与含费结果相减。
+           买入（费用计入成本抬高成本）与摊薄口径卖出（费用冲减净收入）均自然适配，加权平均口径卖出为 0.0000。 */
+        List<Trade> noFeeSimulated = new ArrayList<>(trades);
+        noFeeSimulated.add(new Trade(null, stockId, today(), side, price, simQty, ZERO, ZERO, ZERO, "模拟", null));
+        StockMetrics noFeeAfter = compute(stock, noFeeSimulated, List.of(), basis);
+        BigDecimal feeCostImpact = after.avgCost() == null || noFeeAfter.avgCost() == null
+                ? null
+                : after.avgCost().subtract(noFeeAfter.avgCost()).setScale(4, RoundingMode.HALF_UP);
         return new SimulateResponse(
                 side, normalizePrice(price), simQty, money(amount),
                 money(fee.commission()), money(fee.stampTax()), money(fee.transferFee()), money(feeTotal),
                 snapshot(before), snapshot(after),
                 avgCostDelta,
+                costPerShareDelta,
+                feeCostImpact,
                 money(after.marketValue().subtract(before.marketValue())),
                 money(after.realizedPnl().subtract(before.realizedPnl())));
     }
