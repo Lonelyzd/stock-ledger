@@ -305,6 +305,8 @@
                 memoDialogVisible: false,
                 memoEditingId: null,
                 memoLookupSeq: 0,
+                /* 从持仓股票下拉选中的股票 id（为空表示自行输入或未选） */
+                memoPickHolding: '',
                 /* 状态筛选：all=全部，pending=待办，done=已完成，canceled=已取消 */
                 memoStatusFilter: 'all',
                 memoForm: {
@@ -1024,6 +1026,23 @@
                 return names;
             },
             /* ---------- 备忘录 ---------- */
+            /* 新增备忘可选「持仓股票」：仅持仓中（hasOpenPosition），带出代码、名称、市场与持仓数量 */
+            memoHoldingOptions: function () {
+                var options = [];
+                this.stocks.forEach(function (stock) {
+                    if (!stock.hasOpenPosition) {
+                        return;
+                    }
+                    options.push({
+                        id: stock.id,
+                        code: stock.code,
+                        name: stock.name,
+                        market: stock.market || 'A股',
+                        quantity: toNumber(stock.quantity) || 0
+                    });
+                });
+                return options;
+            },
             /* 按状态筛选后的备忘录；待办在前、已完成 / 已取消在后，同状态内保持后端返回顺序 */
             visibleMemos: function () {
                 var filter = this.memoStatusFilter;
@@ -3767,6 +3786,15 @@
                 var self = this;
                 self.memoEditingId = row ? row.id : null;
                 self.memoLookupSeq += 1;
+                /* 编辑已有备忘时，若该股票仍在持仓中，下拉自动指向它 */
+                self.memoPickHolding = '';
+                if (row && row.code) {
+                    self.memoHoldingOptions.forEach(function (option) {
+                        if (String(option.code) === String(row.code)) {
+                            self.memoPickHolding = option.id;
+                        }
+                    });
+                }
                 self.memoForm = {
                     code: row ? row.code : '',
                     name: row ? row.name : '',
@@ -3785,14 +3813,64 @@
                     }
                 });
             },
-            /* 备忘录代码 / 名称联想：行情源不可用时静默返回空列表 */
-            lookupMemo: function (queryString, cb) {
+            /* 从持仓股票下拉选中：只带入代码、名称、市场，目标价位保持用户自己填 */
+            pickMemoHolding: function (stockId) {
                 var self = this;
-                var keyword = (queryString || '').trim();
-                if (!keyword) {
-                    cb([]);
+                if (stockId === '' || stockId === null || stockId === undefined) {
+                    self.memoPickHolding = '';
                     return;
                 }
+                var picked = null;
+                self.memoHoldingOptions.forEach(function (option) {
+                    if (option.id === stockId) {
+                        picked = option;
+                    }
+                });
+                if (!picked) {
+                    return;
+                }
+                self.memoForm.code = picked.code;
+                self.memoForm.name = picked.name;
+                self.memoForm.market = picked.market;
+                self.$nextTick(function () {
+                    if (self.$refs.memoForm) {
+                        self.$refs.memoForm.clearValidate();
+                    }
+                });
+            },
+            /* 代码 / 名称联想：持仓股票恒在最前（带「持仓」标记），其余来自行情源；行情不可用时仅返回持仓匹配 */
+            lookupMemo: function (queryString, cb) {
+                var self = this;
+                var keyword = (queryString || '').trim().toLowerCase();
+                var picked = [];
+                if (!keyword) {
+                    /* 空关键词：仅列出持仓股票，方便不输入直接选 */
+                    self.memoLookupSeq += 1;
+                    cb(self.memoHoldingOptions.map(function (option) {
+                        return {
+                            code: option.code,
+                            name: option.name,
+                            market: option.market,
+                            exchange: option.market,
+                            holding: true,
+                            quantity: option.quantity
+                        };
+                    }));
+                    return;
+                }
+                self.memoHoldingOptions.forEach(function (option) {
+                    if (String(option.code).toLowerCase().indexOf(keyword) >= 0
+                        || String(option.name).toLowerCase().indexOf(keyword) >= 0) {
+                        picked.push({
+                            code: option.code,
+                            name: option.name,
+                            market: option.market,
+                            exchange: option.market,
+                            holding: true,
+                            quantity: option.quantity
+                        });
+                    }
+                });
                 self.memoLookupSeq += 1;
                 var seq = self.memoLookupSeq;
                 request('/api/stocks/search?q=' + encodeURIComponent(keyword) + '&limit=10')
@@ -3800,13 +3878,48 @@
                         if (seq !== self.memoLookupSeq) {
                             return;
                         }
-                        cb((data && data.items) || []);
+                        cb(self.mergeMemoSuggestions(picked, (data && data.items) || []));
                     })
                     .catch(function () {
                         if (seq === self.memoLookupSeq) {
-                            cb([]);
+                            cb(picked);
                         }
                     });
+            },
+            /* 合并联想结果：持仓在前，代码相同的行情候选去重；持仓候选带 holding=true 与持股数 */
+            mergeMemoSuggestions: function (holdingItems, marketItems) {
+                var merged = [];
+                var seen = {};
+                holdingItems.forEach(function (item) {
+                    var key = String(item.code || '');
+                    if (key) {
+                        seen[key] = true;
+                    }
+                    merged.push({
+                        code: item.code,
+                        name: item.name,
+                        market: item.market,
+                        exchange: item.market,
+                        holding: true,
+                        quantity: item.quantity
+                    });
+                });
+                marketItems.forEach(function (item) {
+                    var key = String(item.code || '');
+                    if (key && seen[key]) {
+                        return;
+                    }
+                    if (key) {
+                        seen[key] = true;
+                    }
+                    merged.push({
+                        code: item.code,
+                        name: item.name,
+                        market: item.market,
+                        exchange: item.exchange || item.market
+                    });
+                });
+                return merged;
             },
             applyMemoSuggestion: function (item) {
                 if (!item) {
@@ -3821,6 +3934,34 @@
                 if (item.market) {
                     this.memoForm.market = item.market;
                 }
+                /* 选中持仓候选时，下拉同步指向该股票；选行情候选则清空下拉选中 */
+                this.memoPickHolding = '';
+                if (item.holding) {
+                    var self = this;
+                    this.memoHoldingOptions.forEach(function (option) {
+                        if (String(option.code) === String(item.code)) {
+                            self.memoPickHolding = option.id;
+                        }
+                    });
+                }
+            },
+            /* 手工改代码后，若与下拉选中的持仓股票不一致就清空选中，避免下拉显示与表单脱节 */
+            onMemoCodeInput: function () {
+                var self = this;
+                if (self.memoPickHolding === '' || self.memoPickHolding === null || self.memoPickHolding === undefined) {
+                    return;
+                }
+                self.$nextTick(function () {
+                    var selected = null;
+                    self.memoHoldingOptions.forEach(function (option) {
+                        if (option.id === self.memoPickHolding) {
+                            selected = option;
+                        }
+                    });
+                    if (!selected || String(selected.code) !== String(self.memoForm.code || '').trim()) {
+                        self.memoPickHolding = '';
+                    }
+                });
             },
             submitMemo: function () {
                 var self = this;

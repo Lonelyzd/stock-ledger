@@ -2988,6 +2988,40 @@ body {
     color: var(--text-3);
 }
 
+/* ---------- 备忘录：从持仓选取与持仓候选标记 ---------- */
+.memo-holding-opt {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.memo-opt-name {
+    font-weight: 600;
+    color: var(--text);
+}
+
+.memo-opt-code {
+    font-size: 12px;
+    color: var(--text-3);
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+}
+
+.memo-holding-opt-qty {
+    font-size: 12px;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+}
+
+.memo-holding-badge {
+    flex: 0 0 auto;
+    font-size: 11px;
+    line-height: 1;
+    padding: 2px 5px;
+    border-radius: 3px;
+    color: var(--brand);
+    background: var(--brand-soft);
+}
+
 @media (max-width: 768px) {
     /* 窄屏：备忘录状态分段四段等宽并允许换行 */
     .view-head .status-switch {

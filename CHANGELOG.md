@@ -29,6 +29,7 @@
 - **新增**：新建 `memo` 表（`user_id` 关联账户、删除用户时级联清理，索引 `idx_memo_user(user_id, status, expire_date)`），启动由 `schema.sql` 幂等创建；新增 `/api/memos` 接口（`GET` 列表、`POST` 新增、`PUT /{id}` 编辑、`PATCH /{id}/status` 改状态、`DELETE /{id}` 删除），全部按 `user_id` 隔离，跨账户返回 404。
 - **新增**：前端底部导航新增第五个 Tab「备忘」（心选 / 持有 / 备忘 / 罐罐 / 我的），页面含状态分段筛选（全部 / 待办 / 已完成 / 已取消 + 计数）、过期提醒条（待办且有效期早于今天的条目，点击可编辑）、表格行高亮（已过期待办浅红底、已完成 / 已取消灰字）；有效期列显示日期 + 剩余天数 / 今天到期 / 已过期 / 长期有效标签；股票输入复用代码 / 名称联想，方向与目标价位为核心必填项。
 - **调整**：备忘录数据不参与 JSON 导入导出与 CSV 导出（`ImportPayload` 保持仅含 `stocks / trades / dividends`），备份导入不会覆盖或清空备忘。
+- **调整**：新增 / 编辑备忘时可从「持仓股票」下拉直接选取持有中的股票（只列 `hasOpenPosition` 的股票，显示名称、代码与持股数），选中带入代码、名称、市场；也可完全不选，在下方代码 / 名称框自行输入（联想结果中持仓股票排在最前并带「持仓」标记，行情源不可用时仍能选到持仓）。
 - 涉及：`schema.sql`、`domain/Memo.java`、`dto/MemoRequest.java`、`dto/MemoStatusRequest.java`、`dto/MemoResponse.java`、`repo/MemoRepository.java`、`service/MemoService.java`、`web/MemoController.java`、`static/app.js`、`static/index.html`、`static/style.css`、`MemoServiceTest`（新增 8 个用例）、`README.md`。
 
 ## 2026-12-28

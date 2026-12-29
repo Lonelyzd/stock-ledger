@@ -1947,20 +1947,36 @@
                width="540px" custom-class="cost-history-dialog" top="6vh" :close-on-click-modal="false"
                append-to-body>
         <el-form ref="memoForm" :model="memoForm" :rules="memoRules" label-width="90px" size="small">
+            <el-form-item label="持仓股票">
+                <el-select v-model="memoPickHolding" filterable clearable placeholder="从持仓股票里选（也可在下方自行输入）"
+                           style="width: 100%" no-data-text="当前没有持仓股票"
+                           @change="pickMemoHolding">
+                    <el-option v-for="s in memoHoldingOptions" :key="s.id"
+                               :label="s.name + '（' + s.code + '）'" :value="s.id">
+                        <span class="memo-holding-opt">
+                            <span class="memo-opt-name">{{ s.name }}</span>
+                            <span class="memo-opt-code">{{ s.code }}</span>
+                            <span class="memo-holding-opt-qty">持仓 {{ s.quantity }} 股</span>
+                        </span>
+                    </el-option>
+                </el-select>
+            </el-form-item>
             <el-form-item label="代码" prop="code">
                 <el-autocomplete v-model.trim="memoForm.code" :fetch-suggestions="lookupMemo"
-                                 :debounce="250" :trigger-on-focus="false" value-key="code"
+                                 :debounce="250" :trigger-on-focus="true" value-key="code"
                                  placeholder="输入代码/名称/拼音，如 600519" maxlength="32"
                                  popper-class="stock-sug-popper" style="width: 100%"
-                                 @select="applyMemoSuggestion">
+                                 @select="applyMemoSuggestion" @input="onMemoCodeInput">
                     <template slot-scope="{ item }">
                         <div class="stock-sug">
                             <span class="stock-sug-code">{{ item.code }}</span>
                             <span class="stock-sug-name">{{ item.name }}</span>
+                            <span v-if="item.holding" class="memo-holding-badge">持仓</span>
                             <span class="stock-sug-market">{{ item.exchange || item.market }}</span>
                         </div>
                     </template>
                 </el-autocomplete>
+                <p class="muted memo-date-tip">可从持仓里选，也可自行输入代码 / 名称手工填写</p>
             </el-form-item>
             <el-form-item label="名称" prop="name">
                 <el-input v-model.trim="memoForm.name" maxlength="64" placeholder="股票名称"></el-input>
