@@ -575,6 +575,66 @@ body {
     font-variant-numeric: tabular-nums;
 }
 
+/* ---------- 持仓表列排序（Element 表头排序增强） ---------- */
+/* 表头排序箭头默认主题蓝（#409EFF），改为品牌橙，与主色一致；未激活箭头为浅灰 */
+.holdings-table .el-table__header .sort-caret.ascending {
+    border-bottom-color: #C7CCD4;
+}
+
+.holdings-table .el-table__header .sort-caret.descending {
+    border-top-color: #C7CCD4;
+}
+
+.holdings-table .el-table__header .ascending .sort-caret.ascending {
+    border-bottom-color: var(--brand);
+}
+
+.holdings-table .el-table__header .descending .sort-caret.descending {
+    border-top-color: var(--brand);
+}
+
+/* 表头排序箭头不再把标题挤成两行：标题与箭头并排、垂直居中，列宽紧张时不换行 */
+.holdings-table th.el-table__cell.is-sortable > .cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    white-space: nowrap;
+}
+
+.holdings-table th.el-table__cell.is-sortable > .cell .caret-wrapper {
+    height: 24px;
+    width: 16px;
+    flex: 0 0 auto;
+}
+
+.holdings-table th.el-table__cell.is-sortable > .cell .sort-caret {
+    left: 3px;
+}
+
+.holdings-table th.el-table__cell.is-sortable > .cell .sort-caret.ascending {
+    top: 2px;
+}
+
+.holdings-table th.el-table__cell.is-sortable > .cell .sort-caret.descending {
+    bottom: 2px;
+}
+
+/* 右对齐的数值列表头同样右对齐，箭头跟随标题右侧 */
+.holdings-table th.el-table__cell.is-sortable.is-right > .cell {
+    justify-content: flex-end;
+}
+
+/* 居中表头（止盈止损）保持居中 */
+.holdings-table th.el-table__cell.is-sortable.is-center > .cell {
+    justify-content: center;
+}
+
+/* 已排序列标题高亮为主色，提示当前排序依据 */
+.holdings-table th.el-table__cell.is-sortable.ascending,
+.holdings-table th.el-table__cell.is-sortable.descending {
+    color: var(--brand-dark);
+}
+
 @media (max-width: 768px) {
     .topbar {
         padding: 14px 16px;

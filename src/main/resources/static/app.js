@@ -118,6 +118,65 @@
         };
     }
 
+    /* ---------- 持仓表列排序 ---------- */
+    /* 取排序键值：直接取 StockMetrics 字段，派生列（标签 / 可免税 / 年分红）从上下文映射取；
+       空值统一归一为 null，排序时恒排最后 */
+    function holdingSortValue(row, prop, context) {
+        if (!row) {
+            return null;
+        }
+        var value;
+        if (prop === 'tags') {
+            value = (row.tags && row.tags.length) ? row.tags.join('、') : null;
+        } else if (prop === 'group') {
+            value = row.group ? String(row.group).trim() : null;
+        } else if (prop === 'exemptShares') {
+            var exemption = context.taxExemptionByStockId ? context.taxExemptionByStockId[row.id] : null;
+            var exempt = exemption && exemption.exemptShares > 0 ? exemption.exemptShares : null;
+            value = exempt;
+        } else if (prop === 'annualDividend') {
+            var forecast = context.forecastById ? context.forecastById[row.id] : null;
+            var annual = forecast && forecast.annualDividend > 0 ? forecast.annualDividend : null;
+            value = annual;
+        } else {
+            value = row[prop];
+        }
+        if (value === null || value === undefined || value === '') {
+            return null;
+        }
+        if (typeof value === 'number') {
+            return isNaN(value) ? null : value;
+        }
+        if (typeof value === 'boolean') {
+            return value ? 1 : 0;
+        }
+        return String(value);
+    }
+
+    /* 排序键值比较：数值按大小，日期（YYYY-MM-DD）按字符，其余文本按中文拼音；空值由调用方统一置后 */
+    function compareHoldingSortValue(a, b) {
+        if (typeof a === 'number' && typeof b === 'number') {
+            if (a === b) {
+                return 0;
+            }
+            return a < b ? -1 : 1;
+        }
+        var left = String(a);
+        var right = String(b);
+        if (left === right) {
+            return 0;
+        }
+        var datePattern = /^\d{4}-\d{2}-\d{2}/;
+        if (datePattern.test(left) && datePattern.test(right)) {
+            return left < right ? -1 : 1;
+        }
+        var result = left.localeCompare(right, 'zh-CN');
+        if (result !== 0) {
+            return result;
+        }
+        return left < right ? -1 : 1;
+    }
+
     /* 金额统一四舍五入到分，与后端 BigDecimal HALF_UP 对齐 */
     function round2(value) {
         return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
@@ -251,6 +310,9 @@
                 tagFilter: [],
                 /* 持有页状态分段：open = 持仓中，closed = 已清仓（按 hasOpenPosition 区分，不混排） */
                 holdingStatus: 'open',
+                /* 持仓表列排序：prop 为列排序键（对应 StockMetrics 字段或派生键），order 为 ascending / descending；
+                   空对象表示未排序，回退后端默认序（market, code） */
+                holdingSort: { prop: '', order: null },
                 markets: ['A股', '港股', '美股', '基金', '可转债', '其他'],
 
                 stockDialogVisible: false,
@@ -837,11 +899,36 @@
                     });
                 });
             },
-            /* 当前分段下的股票：持仓中只取 hasOpenPosition=true，已清仓只取 false，两段永不混排 */
+            /* 当前分段下的股票：持仓中只取 hasOpenPosition=true，已清仓只取 false，两段永不混排；
+             * 若已点表头排序（holdingSort），在此处按排序键重排：空值恒排最后，同值保持后端默认序 */
             visibleStocks: function () {
                 var wantOpen = this.holdingStatus !== 'closed';
-                return this.filteredStocks.filter(function (stock) {
+                var rows = this.filteredStocks.filter(function (stock) {
                     return !!stock.hasOpenPosition === wantOpen;
+                });
+                var sort = this.holdingSort;
+                if (!sort || !sort.prop || !sort.order) {
+                    return rows;
+                }
+                var context = {
+                    forecastById: this.forecastById,
+                    taxExemptionByStockId: this.taxExemptionByStockId
+                };
+                var prop = sort.prop;
+                var factor = sort.order === 'descending' ? -1 : 1;
+                return rows.slice().sort(function (a, b) {
+                    var left = holdingSortValue(a, prop, context);
+                    var right = holdingSortValue(b, prop, context);
+                    if (left === null && right === null) {
+                        return 0;
+                    }
+                    if (left === null) {
+                        return 1;
+                    }
+                    if (right === null) {
+                        return -1;
+                    }
+                    return compareHoldingSortValue(left, right) * factor;
                 });
             },
             /* 工具栏「按标签筛选」候选：按当前分段聚合，避免出现只在另一段存在的标签 */
@@ -1935,13 +2022,14 @@
                 this.marketFilter = '';
             },
             /* 切换「持仓中 / 已清仓」分段，表格数据源随之切换，并重新计算表格布局；
-             * 清掉只属于另一段的筛选值，避免切过去后停在空表上 */
+             * 清掉只属于另一段的筛选值，避免切过去后停在空表上；分段切换时同时清掉列排序（表格按 key 重建） */
             switchHoldingStatus: function (status) {
                 var next = status === 'closed' ? 'closed' : 'open';
                 if (this.holdingStatus === next) {
                     return;
                 }
                 this.holdingStatus = next;
+                this.holdingSort = { prop: '', order: null };
                 if (this.groupFilter && this.holdingGroupOptions.indexOf(this.groupFilter) < 0) {
                     this.groupFilter = '';
                 }
@@ -1955,6 +2043,15 @@
                     });
                 }
                 this.relayoutTables();
+            },
+            /* 持仓表表头点击排序（sortable="custom"）：记下当前排序列与方向，由 visibleStocks 重排；
+             * order 为 null 表示第三次点击取消排序，回退后端默认序（market, code） */
+            onHoldingSortChange: function (payload) {
+                var order = payload && (payload.order === 'ascending' || payload.order === 'descending')
+                    ? payload.order
+                    : null;
+                var prop = order ? (payload.prop || '') : '';
+                this.holdingSort = { prop: prop, order: order };
             },
 
             /* ---------- 年度收息目标 ---------- */

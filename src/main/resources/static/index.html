@@ -662,8 +662,9 @@
                           :key="'holdings-' + holdingStatus"
                           :height="fitView ? '100%' : null"
                           :empty-text="holdingEmptyText"
-                          class="data-table table-fill">
-                    <el-table-column label="股票" min-width="200" fixed="left">
+                          @sort-change="onHoldingSortChange"
+                          class="data-table table-fill holdings-table">
+                    <el-table-column prop="name" sortable="custom" label="股票" min-width="200" fixed="left">
                         <template slot-scope="scope">
                             <div class="stock-cell">
                                 <span class="stock-name stock-link" @click="openStockDetail(scope.row)">{{ scope.row.name }}</span>
@@ -673,14 +674,14 @@
                             </div>
                         </template>
                     </el-table-column>
-                    <el-table-column label="标签" width="170">
+                    <el-table-column prop="tags" sortable="custom" label="标签" width="170">
                         <template slot-scope="scope">
                             <span v-if="!scope.row.tags || !scope.row.tags.length" class="muted">—</span>
                             <el-tag v-for="tag in scope.row.tags" :key="tag" size="mini" disable-transitions
                                     class="tag-chip" @click.native="filterByTag(tag)">{{ tag }}</el-tag>
                         </template>
                     </el-table-column>
-                    <el-table-column label="分组" width="150">
+                    <el-table-column prop="group" sortable="custom" label="分组" width="150">
                         <template slot-scope="scope">
                             <el-select :value="scope.row.group || ''" size="mini" clearable filterable allow-create
                                        default-first-option placeholder="未分组" class="group-select"
@@ -690,14 +691,14 @@
                         </template>
                     </el-table-column>
                     <!-- ===== 持仓中专属列：仅在持仓段展示 ===== -->
-                    <el-table-column v-if="holdingStatus !== 'closed'" label="现价" width="120" align="right">
+                    <el-table-column v-if="holdingStatus !== 'closed'" prop="currentPrice" sortable="custom" label="现价" width="120" align="right">
                         <template slot-scope="scope">
                             <el-input v-model="scope.row.currentPrice" size="mini" class="price-input"
                                       :disabled="!scope.row.hasOpenPosition"
                                       @change="savePrice(scope.row)" placeholder="自动获取"></el-input>
                         </template>
                     </el-table-column>
-                    <el-table-column v-if="holdingStatus !== 'closed'" label="止盈止损" width="196" align="center">
+                    <el-table-column v-if="holdingStatus !== 'closed'" prop="stopProfitPrice" sortable="custom" label="止盈止损" width="196" align="center">
                         <template slot-scope="scope">
                             <div v-if="hasTargets(scope.row)" class="targets-cell" @click="openTargetsDialog(scope.row)"
                                  title="点击调整止盈止损">
@@ -739,12 +740,12 @@
                                        @click="openTargetsDialog(scope.row)">设置止盈止损</el-button>
                         </template>
                     </el-table-column>
-                    <el-table-column v-if="holdingStatus !== 'closed'" label="持仓" width="100" align="right">
+                    <el-table-column v-if="holdingStatus !== 'closed'" prop="quantity" sortable="custom" label="持仓" width="100" align="right">
                         <template slot-scope="scope">
                             <span>{{ scope.row.quantity ? money(scope.row.quantity, 0) : '—' }}</span>
                         </template>
                     </el-table-column>
-                    <el-table-column v-if="holdingStatus !== 'closed'" label="可免税" width="96" align="right">
+                    <el-table-column v-if="holdingStatus !== 'closed'" prop="exemptShares" sortable="custom" label="可免税" width="96" align="right">
                         <template slot-scope="scope">
                             <span v-if="taxExemptionByStockId[scope.row.id] && taxExemptionByStockId[scope.row.id].exemptShares > 0"
                                   class="exempt-link" title="该部分持仓卖出可免分红税（未参与过分红的股份，或参与分红且持股已超 1 年）；点击查看明细"
@@ -754,7 +755,7 @@
                             <span v-else class="muted">—</span>
                         </template>
                     </el-table-column>
-                    <el-table-column v-if="holdingStatus !== 'closed'" :label="costBasisLabel" width="110" align="right">
+                    <el-table-column v-if="holdingStatus !== 'closed'" prop="avgCost" sortable="custom" :label="costBasisLabel" width="110" align="right">
                         <template slot-scope="scope">
                             <span v-if="scope.row.avgCost !== null && scope.row.avgCost !== undefined"
                                   class="cost-link" title="查看每笔交易后的成本变动" @click="openCostHistory(scope.row)">
@@ -763,70 +764,70 @@
                             <span v-else class="muted">—</span>
                         </template>
                     </el-table-column>
-                    <el-table-column v-if="holdingStatus !== 'closed'" label="持仓成本" width="130" align="right">
+                    <el-table-column v-if="holdingStatus !== 'closed'" prop="costAmount" sortable="custom" label="持仓成本" width="130" align="right">
                         <template slot-scope="scope">{{ money(scope.row.costAmount) }}</template>
                     </el-table-column>
-                    <el-table-column v-if="holdingStatus !== 'closed'" label="市值" width="130" align="right">
+                    <el-table-column v-if="holdingStatus !== 'closed'" prop="marketValue" sortable="custom" label="市值" width="130" align="right">
                         <template slot-scope="scope">
                             <span>{{ money(scope.row.marketValue) }}</span>
                             <i v-if="scope.row.priceMissing" class="el-icon-warning-outline price-warn" title="未填现价，按成本计"></i>
                         </template>
                     </el-table-column>
-                    <el-table-column v-if="holdingStatus !== 'closed'" label="浮动盈亏" width="130" align="right">
+                    <el-table-column v-if="holdingStatus !== 'closed'" prop="unrealizedPnl" sortable="custom" label="浮动盈亏" width="130" align="right">
                         <template slot-scope="scope">
                             <span :class="pnlClass(scope.row.unrealizedPnl)">{{ signed(scope.row.unrealizedPnl) }}</span>
                         </template>
                     </el-table-column>
 
                     <!-- ===== 已清仓专属列：清仓后才成立的持有周期与卖出回收指标 ===== -->
-                    <el-table-column v-if="holdingStatus === 'closed'" label="清仓日期" width="110" align="center">
+                    <el-table-column v-if="holdingStatus === 'closed'" prop="closedDate" sortable="custom" label="清仓日期" width="110" align="center">
                         <template slot-scope="scope">
                             <span v-if="scope.row.closedDate">{{ scope.row.closedDate }}</span>
                             <span v-else class="muted">—</span>
                         </template>
                     </el-table-column>
-                    <el-table-column v-if="holdingStatus === 'closed'" label="持有天数" width="100" align="right">
+                    <el-table-column v-if="holdingStatus === 'closed'" prop="holdingDays" sortable="custom" label="持有天数" width="100" align="right">
                         <template slot-scope="scope">
                             <span :title="'首次买入 ' + (scope.row.firstBuyDate || '—') + ' → 清仓 ' + (scope.row.closedDate || '—')">
                                 {{ holdingDaysText(scope.row.holdingDays) }}
                             </span>
                         </template>
                     </el-table-column>
-                    <el-table-column v-if="holdingStatus === 'closed'" label="卖出均价" width="120" align="right">
+                    <el-table-column v-if="holdingStatus === 'closed'" prop="avgSellPrice" sortable="custom" label="卖出均价" width="120" align="right">
                         <template slot-scope="scope">
                             <span v-if="scope.row.avgSellPrice !== null && scope.row.avgSellPrice !== undefined"
                                   title="累计卖出金额 ÷ 累计卖出股数（未扣费用）">{{ money(scope.row.avgSellPrice, 4) }}</span>
                             <span v-else class="muted">—</span>
                         </template>
                     </el-table-column>
-                    <el-table-column v-if="holdingStatus === 'closed'" label="累计买入" width="120" align="right">
+                    <el-table-column v-if="holdingStatus === 'closed'" prop="buyCash" sortable="custom" label="累计买入" width="120" align="right">
                         <template slot-scope="scope">
                             <span :title="'买入花销（含费用）'">{{ money(scope.row.buyCash) }}</span>
                         </template>
                     </el-table-column>
-                    <el-table-column v-if="holdingStatus === 'closed'" label="累计卖出" width="120" align="right">
+                    <el-table-column v-if="holdingStatus === 'closed'" prop="sellCash" sortable="custom" label="累计卖出" width="120" align="right">
                         <template slot-scope="scope">
                             <span :title="'卖出回收（已扣费用）'">{{ money(scope.row.sellCash) }}</span>
                         </template>
                     </el-table-column>
-                    <el-table-column v-if="holdingStatus === 'closed'" label="净投入" width="120" align="right">
+                    <el-table-column v-if="holdingStatus === 'closed'" prop="netInvest" sortable="custom" label="净投入" width="120" align="right">
                         <template slot-scope="scope">
                             <span title="净投入 = 买入花销（含费用）− 卖出回收（已扣费用）">{{ money(scope.row.netInvest) }}</span>
                         </template>
                     </el-table-column>
 
                     <!-- ===== 两段共用：盈亏与分红结果 ===== -->
-                    <el-table-column label="已实现" width="120" align="right">
+                    <el-table-column prop="realizedPnl" sortable="custom" label="已实现" width="120" align="right">
                         <template slot-scope="scope">
                             <span :class="pnlClass(scope.row.realizedPnl)">{{ signed(scope.row.realizedPnl) }}</span>
                         </template>
                     </el-table-column>
-                    <el-table-column label="分红净额" width="120" align="right">
+                    <el-table-column prop="dividendNet" sortable="custom" label="分红净额" width="120" align="right">
                         <template slot-scope="scope">
                             <span class="pos">{{ money(scope.row.dividendNet) }}</span>
                         </template>
                     </el-table-column>
-                    <el-table-column v-if="holdingStatus !== 'closed'" label="分红回本" width="150" align="right">
+                    <el-table-column v-if="holdingStatus !== 'closed'" prop="dividendPayback" sortable="custom" label="分红回本" width="150" align="right">
                         <template slot-scope="scope">
                             <div v-if="scope.row.dividendPayback !== null && scope.row.dividendPayback !== undefined"
                                  class="payback-cell" :title="paybackHint(scope.row)">
@@ -840,7 +841,7 @@
                             <span v-else class="muted" title="净投入 = 买入花销（含费用）− 卖出回收（已扣费用）">—</span>
                         </template>
                     </el-table-column>
-                    <el-table-column v-if="holdingStatus !== 'closed'" label="年分红(预估)" width="130" align="right">
+                    <el-table-column v-if="holdingStatus !== 'closed'" prop="annualDividend" sortable="custom" label="年分红(预估)" width="130" align="right">
                         <template slot-scope="scope">
                             <span v-if="forecastById[scope.row.id] && forecastById[scope.row.id].annualDividend > 0"
                                   class="pos" :title="'每股 ' + money(forecastById[scope.row.id].dps, 4) + '，来源：'
@@ -850,18 +851,18 @@
                             <span v-else class="muted" title="编辑股票填「预估每股年度分红」，或先记一笔分红">—</span>
                         </template>
                     </el-table-column>
-                    <el-table-column v-if="holdingStatus === 'closed'" label="交易税费" width="120" align="right">
+                    <el-table-column v-if="holdingStatus === 'closed'" prop="feeTotal" sortable="custom" label="交易税费" width="120" align="right">
                         <template slot-scope="scope">
                             <span :title="'佣金 ' + money(scope.row.commissionTotal) + ' · 印花税 ' + money(scope.row.stampTaxTotal)
                                     + ' · 过户费 ' + money(scope.row.otherFeeTotal)">{{ money(scope.row.feeTotal) }}</span>
                         </template>
                     </el-table-column>
-                    <el-table-column label="累计盈亏" width="130" align="right">
+                    <el-table-column prop="totalPnl" sortable="custom" label="累计盈亏" width="130" align="right">
                         <template slot-scope="scope">
                             <span class="strong" :class="pnlClass(scope.row.totalPnl)">{{ signed(scope.row.totalPnl) }}</span>
                         </template>
                     </el-table-column>
-                    <el-table-column label="收益率" width="100" align="right">
+                    <el-table-column prop="returnRate" sortable="custom" label="收益率" width="100" align="right">
                         <template slot-scope="scope">
                             <span :class="pnlClass(scope.row.returnRate)">{{ pct(scope.row.returnRate) }}</span>
                         </template>
