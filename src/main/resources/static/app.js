@@ -236,12 +236,13 @@
                 summary: [],
                 trades: [],
                 dividends: [],
-                /* 视图层级：wishlist=心选，holdings=持仓列表，stock=单股明细（下钻），ledger=全部流水，
+                /* 视图层级：wishlist=心选，holdings=持仓列表，memo=备忘录，stock=单股明细（下钻），ledger=全部流水，
                    asset=罐罐总览，mine=我的 */
                 view: 'holdings',
                 tabs: [
                     { key: 'wishlist', label: '心选', icon: 'el-icon-star-off' },
                     { key: 'holdings', label: '持有', icon: 'el-icon-s-finance' },
+                    { key: 'memo', label: '备忘', icon: 'el-icon-notebook-2' },
                     { key: 'asset', label: '罐罐', icon: 'el-icon-wallet' },
                     { key: 'mine', label: '我的', icon: 'el-icon-user' }
                 ],
@@ -297,6 +298,31 @@
                     totalAmount: '',
                     note: '',
                     batches: []
+                },
+                /* ---------- 备忘录：某只股票在什么价位买入 / 卖出，可设有效期与状态 ---------- */
+                memos: [],
+                memoLoading: false,
+                memoDialogVisible: false,
+                memoEditingId: null,
+                memoLookupSeq: 0,
+                /* 状态筛选：all=全部，pending=待办，done=已完成，canceled=已取消 */
+                memoStatusFilter: 'all',
+                memoForm: {
+                    code: '',
+                    name: '',
+                    market: 'A股',
+                    side: 'buy',
+                    price: null,
+                    quantity: null,
+                    expireDate: null,
+                    status: 'pending',
+                    note: ''
+                },
+                memoRules: {
+                    code: [{ required: true, message: '请填写股票代码', trigger: 'blur' }],
+                    name: [{ required: true, message: '请填写股票名称', trigger: 'blur' }],
+                    side: [{ required: true, message: '请选择买卖方向', trigger: 'change' }],
+                    price: [{ required: true, message: '请填写目标价位', trigger: 'blur' }]
                 },
                 /* 单股明细下钻 */
                 activeStockId: null,
@@ -549,7 +575,7 @@
                         return false;
                     }
                 }
-                return ['holdings', 'stock', 'ledger', 'wishlist'].indexOf(this.view) >= 0;
+                return ['holdings', 'stock', 'ledger', 'wishlist', 'memo'].indexOf(this.view) >= 0;
             },
             /* 是否需要渲染通用内容卡片（asset 只有总览看板，mine 自带卡片，都不需要空壳） */
             panelWithContentCard: function () {
@@ -996,6 +1022,57 @@
                     names.push(unclassified);
                 }
                 return names;
+            },
+            /* ---------- 备忘录 ---------- */
+            /* 按状态筛选后的备忘录；待办在前、已完成 / 已取消在后，同状态内保持后端返回顺序 */
+            visibleMemos: function () {
+                var filter = this.memoStatusFilter;
+                var list = this.memos;
+                if (filter && filter !== 'all') {
+                    list = this.memos.filter(function (item) {
+                        return item.status === filter;
+                    });
+                }
+                return list;
+            },
+            /* 备忘录统计：各状态数量与已过期待办数量 */
+            memoStats: function () {
+                var stats = { total: 0, pending: 0, done: 0, canceled: 0, expired: 0 };
+                var today = todayString();
+                this.memos.forEach(function (item) {
+                    stats.total += 1;
+                    if (item.status === 'done') {
+                        stats.done += 1;
+                    } else if (item.status === 'canceled') {
+                        stats.canceled += 1;
+                    } else {
+                        stats.pending += 1;
+                        if (item.expireDate && item.expireDate < today) {
+                            stats.expired += 1;
+                        }
+                    }
+                });
+                return stats;
+            },
+            /* 当前正在编辑的备忘录；新增或已删除时为 null */
+            memoEditingRow: function () {
+                var id = this.memoEditingId;
+                if (id === null || id === undefined) {
+                    return null;
+                }
+                for (var i = 0; i < this.memos.length; i++) {
+                    if (this.memos[i].id === id) {
+                        return this.memos[i];
+                    }
+                }
+                return null;
+            },
+            /* 生效中的过期提醒：待办且有效期已过的条目 */
+            memoExpiredAlerts: function () {
+                var today = todayString();
+                return this.memos.filter(function (item) {
+                    return item.status === 'pending' && item.expireDate && item.expireDate < today;
+                });
             },
             /* 当前是否有任何筛选条件生效（用于工具栏提示切换） */
             hasHoldingFilters: function () {
@@ -1771,6 +1848,9 @@
                 if (view === 'wishlist' && !this.wishlist.length) {
                     this.loadWishlist();
                 }
+                if (view === 'memo' && !this.memos.length) {
+                    this.loadMemos();
+                }
                 this.relayoutTables();
             },
             scrollTop: function () {
@@ -1783,7 +1863,8 @@
                 var self = this;
                 this.$nextTick(function () {
                     ['holdingsTable', 'activeTradesTable', 'activeDividendsTable',
-                        'ledgerTradesTable', 'ledgerDividendsTable', 'wishlistTable'].forEach(function (ref) {
+                        'ledgerTradesTable', 'ledgerDividendsTable', 'wishlistTable',
+                        'memoTable'].forEach(function (ref) {
                         var table = self.$refs[ref];
                         if (table && typeof table.doLayout === 'function') {
                             table.doLayout();
@@ -1861,6 +1942,9 @@
                 this.wishlistHistory = null;
                 this.gridDialogVisible = false;
                 this.gridDialogRow = null;
+                this.memos = [];
+                this.memoDialogVisible = false;
+                this.memoEditingId = null;
                 this.view = 'holdings';
                 this.activeStockId = null;
             },
@@ -1922,6 +2006,7 @@
                 self.loading = true;
                 self.loadDashboard();
                 self.loadWishlist();
+                self.loadMemos();
                 self.loadTaxExemption();
                 request('/api/portfolio').then(function (data) {
                     if (data.costBasis) {
@@ -3663,6 +3748,199 @@
                         self.$message.error('清空失败：' + (error.message || error));
                     }
                 });
+            },
+
+            /* ---------- 备忘录 ---------- */
+            loadMemos: function () {
+                var self = this;
+                self.memoLoading = true;
+                return request('/api/memos').then(function (data) {
+                    self.memos = (data && data.items) || [];
+                }).catch(function () {
+                    self.memos = self.memos || [];
+                }).then(function () {
+                    self.memoLoading = false;
+                    self.relayoutTables();
+                });
+            },
+            openMemoDialog: function (row) {
+                var self = this;
+                self.memoEditingId = row ? row.id : null;
+                self.memoLookupSeq += 1;
+                self.memoForm = {
+                    code: row ? row.code : '',
+                    name: row ? row.name : '',
+                    market: row ? (row.market || 'A股') : 'A股',
+                    side: row && row.side === 'sell' ? 'sell' : 'buy',
+                    price: row ? toNumber(row.price) : null,
+                    quantity: row ? toNumber(row.quantity) : null,
+                    expireDate: row ? (row.expireDate || null) : null,
+                    status: row ? (row.status || 'pending') : 'pending',
+                    note: row ? (row.note || '') : ''
+                };
+                self.memoDialogVisible = true;
+                self.$nextTick(function () {
+                    if (self.$refs.memoForm) {
+                        self.$refs.memoForm.clearValidate();
+                    }
+                });
+            },
+            /* 备忘录代码 / 名称联想：行情源不可用时静默返回空列表 */
+            lookupMemo: function (queryString, cb) {
+                var self = this;
+                var keyword = (queryString || '').trim();
+                if (!keyword) {
+                    cb([]);
+                    return;
+                }
+                self.memoLookupSeq += 1;
+                var seq = self.memoLookupSeq;
+                request('/api/stocks/search?q=' + encodeURIComponent(keyword) + '&limit=10')
+                    .then(function (data) {
+                        if (seq !== self.memoLookupSeq) {
+                            return;
+                        }
+                        cb((data && data.items) || []);
+                    })
+                    .catch(function () {
+                        if (seq === self.memoLookupSeq) {
+                            cb([]);
+                        }
+                    });
+            },
+            applyMemoSuggestion: function (item) {
+                if (!item) {
+                    return;
+                }
+                if (item.code) {
+                    this.memoForm.code = item.code;
+                }
+                if (item.name) {
+                    this.memoForm.name = item.name;
+                }
+                if (item.market) {
+                    this.memoForm.market = item.market;
+                }
+            },
+            submitMemo: function () {
+                var self = this;
+                this.$refs.memoForm.validate(function (valid) {
+                    if (!valid) {
+                        return;
+                    }
+                    var payload = {
+                        code: self.memoForm.code,
+                        name: self.memoForm.name,
+                        market: self.memoForm.market || 'A股',
+                        side: self.memoForm.side === 'sell' ? 'sell' : 'buy',
+                        price: optionalNumber(self.memoForm.price),
+                        quantity: optionalNumber(self.memoForm.quantity),
+                        expireDate: emptyToNull(self.memoForm.expireDate),
+                        status: self.memoForm.status || 'pending',
+                        note: emptyToNull(self.memoForm.note)
+                    };
+                    self.saving = true;
+                    var promise = self.memoEditingId
+                        ? request('/api/memos/' + self.memoEditingId, { method: 'PUT', body: payload })
+                        : request('/api/memos', { method: 'POST', body: payload });
+                    promise.then(function () {
+                        self.$message.success('已保存');
+                        self.memoDialogVisible = false;
+                        self.loadMemos();
+                    }).catch(function (error) {
+                        self.$message.error('保存失败：' + error.message);
+                    }).then(function () {
+                        self.saving = false;
+                    });
+                });
+            },
+            changeMemoStatus: function (row, status) {
+                var self = this;
+                if (!row || !status || row.status === status) {
+                    return;
+                }
+                var text = status === 'done' ? '标记为已完成' : (status === 'canceled' ? '标记为已取消' : '恢复为待办');
+                request('/api/memos/' + row.id + '/status', {
+                    method: 'PATCH',
+                    body: { status: status }
+                }).then(function () {
+                    self.$message.success('已' + text);
+                    self.loadMemos();
+                }).catch(function (error) {
+                    self.$message.error('更新失败：' + error.message);
+                });
+            },
+            removeMemo: function (row) {
+                var self = this;
+                self.$confirm('删除这条 ' + row.name + ' 的备忘录？', '确认删除', {
+                    type: 'warning',
+                    confirmButtonText: '删除'
+                }).then(function () {
+                    return request('/api/memos/' + row.id, { method: 'DELETE' });
+                }).then(function () {
+                    self.$message.success('已删除');
+                    self.loadMemos();
+                }).catch(function (error) {
+                    if (error !== 'cancel' && error !== 'close') {
+                        self.$message.error('删除失败：' + (error.message || error));
+                    }
+                });
+            },
+            memoSideText: function (side) {
+                return side === 'sell' ? '卖出' : '买入';
+            },
+            memoStatusText: function (status) {
+                if (status === 'done') {
+                    return '已完成';
+                }
+                if (status === 'canceled') {
+                    return '已取消';
+                }
+                return '待办';
+            },
+            memoStatusTag: function (status) {
+                if (status === 'done') {
+                    return 'success';
+                }
+                if (status === 'canceled') {
+                    return 'info';
+                }
+                return 'warning';
+            },
+            /* 有效期是否已过：仅对待办且填了有效期且日期早于今天生效 */
+            memoExpired: function (row) {
+                return !!(row && row.status === 'pending' && row.expireDate && row.expireDate < todayString());
+            },
+            /* 有效期剩余天数：长期有效 / 已过期 / 剩余 N 天 / 今天到期 */
+            memoExpireHint: function (row) {
+                if (!row || !row.expireDate) {
+                    return '长期有效';
+                }
+                var today = todayString();
+                if (row.expireDate < today) {
+                    return '已过期';
+                }
+                if (row.expireDate === today) {
+                    return '今天到期';
+                }
+                var start = new Date(today + 'T00:00:00');
+                var end = new Date(row.expireDate + 'T00:00:00');
+                var days = Math.round((end.getTime() - start.getTime()) / 86400000);
+                return '剩余 ' + days + ' 天';
+            },
+            /* 备忘录表格行高亮：已过期的待办整行标红 */
+            memoRowClass: function (context) {
+                var row = context && context.row;
+                if (!row) {
+                    return '';
+                }
+                if (this.memoExpired(row)) {
+                    return 'memo-expired';
+                }
+                if (row.status === 'done' || row.status === 'canceled') {
+                    return 'memo-closed';
+                }
+                return '';
             },
 
             /* ---------- 股票 ---------- */

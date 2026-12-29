@@ -20,6 +20,17 @@
 
 ---
 
+## 2026-12-29
+
+### 备忘录功能（备忘某只股票在什么价位买入 / 卖出）
+
+- **新增**：备忘录支持多条记录，每条独立成行（同一只股票可建多条不同价位 / 方向 / 有效期的备忘）；字段含股票代码、名称、市场、方向（买入 / 卖出）、目标价位（4 位小数）、可选数量、有效期（`expire_date`，留空表示长期有效）、备注。
+- **新增**：状态流转 `pending` 待办 / `done` 已完成 / `canceled` 已取消：列表操作列可直接「完成 / 取消」或「恢复待办」（`PATCH /api/memos/{id}/status`），编辑弹窗内也可切换状态；进入完成态写入 `done_at`，非完成态清空。
+- **新增**：新建 `memo` 表（`user_id` 关联账户、删除用户时级联清理，索引 `idx_memo_user(user_id, status, expire_date)`），启动由 `schema.sql` 幂等创建；新增 `/api/memos` 接口（`GET` 列表、`POST` 新增、`PUT /{id}` 编辑、`PATCH /{id}/status` 改状态、`DELETE /{id}` 删除），全部按 `user_id` 隔离，跨账户返回 404。
+- **新增**：前端底部导航新增第五个 Tab「备忘」（心选 / 持有 / 备忘 / 罐罐 / 我的），页面含状态分段筛选（全部 / 待办 / 已完成 / 已取消 + 计数）、过期提醒条（待办且有效期早于今天的条目，点击可编辑）、表格行高亮（已过期待办浅红底、已完成 / 已取消灰字）；有效期列显示日期 + 剩余天数 / 今天到期 / 已过期 / 长期有效标签；股票输入复用代码 / 名称联想，方向与目标价位为核心必填项。
+- **调整**：备忘录数据不参与 JSON 导入导出与 CSV 导出（`ImportPayload` 保持仅含 `stocks / trades / dividends`），备份导入不会覆盖或清空备忘。
+- 涉及：`schema.sql`、`domain/Memo.java`、`dto/MemoRequest.java`、`dto/MemoStatusRequest.java`、`dto/MemoResponse.java`、`repo/MemoRepository.java`、`service/MemoService.java`、`web/MemoController.java`、`static/app.js`、`static/index.html`、`static/style.css`、`MemoServiceTest`（新增 8 个用例）、`README.md`。
+
 ## 2026-12-28
 
 ### 持仓表（持有页）支持按列排序

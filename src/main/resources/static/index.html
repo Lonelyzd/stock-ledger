@@ -441,6 +441,127 @@
                 </el-table>
             </div>
 
+            <!-- 备忘录：记录某只股票在什么价位买入 / 卖出，可设有效期与状态 -->
+            <div v-if="view === 'memo'" class="view-root">
+                <div class="view-head">
+                    <h2 class="view-title">备忘录</h2>
+                    <span class="muted view-sub">记下某只股票想在什么价位买入 / 卖出；可设有效期，办完标完成，不做也可取消</span>
+                    <div class="status-switch" role="tablist" aria-label="备忘录状态切换">
+                        <button type="button" role="tab" class="status-switch-btn"
+                                :class="{ 'is-active': memoStatusFilter === 'all' }"
+                                :aria-selected="memoStatusFilter === 'all'"
+                                @click="memoStatusFilter = 'all'">
+                            全部<span class="status-switch-count">{{ memoStats.total }}</span>
+                        </button>
+                        <button type="button" role="tab" class="status-switch-btn"
+                                :class="{ 'is-active': memoStatusFilter === 'pending' }"
+                                :aria-selected="memoStatusFilter === 'pending'"
+                                @click="memoStatusFilter = 'pending'">
+                            待办<span class="status-switch-count">{{ memoStats.pending }}</span>
+                        </button>
+                        <button type="button" role="tab" class="status-switch-btn"
+                                :class="{ 'is-active': memoStatusFilter === 'done' }"
+                                :aria-selected="memoStatusFilter === 'done'"
+                                @click="memoStatusFilter = 'done'">
+                            已完成<span class="status-switch-count">{{ memoStats.done }}</span>
+                        </button>
+                        <button type="button" role="tab" class="status-switch-btn"
+                                :class="{ 'is-active': memoStatusFilter === 'canceled' }"
+                                :aria-selected="memoStatusFilter === 'canceled'"
+                                @click="memoStatusFilter = 'canceled'">
+                            已取消<span class="status-switch-count">{{ memoStats.canceled }}</span>
+                        </button>
+                    </div>
+                </div>
+                <div class="toolbar">
+                    <el-button type="primary" size="small" icon="el-icon-plus" @click="openMemoDialog()">新增备忘</el-button>
+                    <span class="muted toolbar-tip" v-if="memos.length">
+                        共 {{ memoStats.total }} 条：待办 {{ memoStats.pending }} · 已完成 {{ memoStats.done }} · 已取消 {{ memoStats.canceled }}
+                        <template v-if="memoStats.expired">
+                            · <span class="memo-expired-stat">已过期 {{ memoStats.expired }} 条</span>
+                        </template>
+                    </span>
+                    <span class="muted toolbar-tip" v-else-if="!memoLoading">还没有备忘，点击「新增备忘」记下第一笔计划</span>
+                </div>
+                <!-- 过期提醒：待办且有效期已过的条目，点击可编辑 -->
+                <div class="wishlist-buy-alerts memo-expired-alerts" v-if="!memoLoading && memoExpiredAlerts.length">
+                    <span class="wishlist-buy-alerts-title"><i class="el-icon-alarm-clock"></i>已过期提醒</span>
+                    <span v-for="m in memoExpiredAlerts" :key="m.id" class="wishlist-buy-alert is-hit"
+                          title="点击可调整有效期或标记完成" @click="openMemoDialog(m)">
+                        <b>{{ m.name }}</b>计划{{ memoSideText(m.side) }}价 {{ money(m.price, 4) }}，有效期 {{ m.expireDate }}
+                    </span>
+                </div>
+                <el-table ref="memoTable" :data="visibleMemos" v-loading="memoLoading" size="small" border stripe
+                          height="100%" empty-text="还没有备忘录，点击「新增备忘」"
+                          :row-class-name="memoRowClass"
+                          class="data-table table-fill memo-table">
+                    <el-table-column label="股票" min-width="190" fixed="left">
+                        <template slot-scope="scope">
+                            <div class="stock-cell">
+                                <span class="stock-name">{{ scope.row.name }}</span>
+                                <span class="stock-code">{{ scope.row.code }}</span>
+                                <el-tag size="mini" type="info" disable-transitions>{{ scope.row.market }}</el-tag>
+                            </div>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="方向" width="80" align="center">
+                        <template slot-scope="scope">
+                            <el-tag size="mini" disable-transitions
+                                    :type="scope.row.side === 'buy' ? 'danger' : 'success'">
+                                {{ memoSideText(scope.row.side) }}
+                            </el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="目标价位" width="120" align="right">
+                        <template slot-scope="scope">
+                            <span class="memo-price">{{ money(scope.row.price, 4) }}</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="数量" width="100" align="right">
+                        <template slot-scope="scope">
+                            <span v-if="scope.row.quantity">{{ scope.row.quantity }} 股</span>
+                            <span v-else class="muted">—</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="有效期" width="170">
+                        <template slot-scope="scope">
+                            <template v-if="scope.row.expireDate">
+                                <span :class="memoExpired(scope.row) ? 'memo-expired-text' : ''">{{ scope.row.expireDate }}</span>
+                                <el-tag size="mini" disable-transitions class="memo-expire-chip"
+                                        :type="memoExpired(scope.row) ? 'danger' : 'info'">
+                                    {{ memoExpireHint(scope.row) }}
+                                </el-tag>
+                            </template>
+                            <span v-else class="muted">长期有效</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="状态" width="110" align="center">
+                        <template slot-scope="scope">
+                            <el-tag size="mini" disable-transitions :type="memoStatusTag(scope.row.status)">
+                                {{ memoStatusText(scope.row.status) }}
+                            </el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="备注" min-width="160" show-overflow-tooltip>
+                        <template slot-scope="scope">
+                            <span :class="scope.row.note ? '' : 'muted'">{{ scope.row.note || '—' }}</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="操作" width="220" fixed="right" align="center">
+                        <template slot-scope="scope">
+                            <el-button v-if="scope.row.status === 'pending'" type="text" size="mini"
+                                       @click="changeMemoStatus(scope.row, 'done')">完成</el-button>
+                            <el-button v-if="scope.row.status === 'pending'" type="text" size="mini"
+                                       class="muted-btn" @click="changeMemoStatus(scope.row, 'canceled')">取消</el-button>
+                            <el-button v-if="scope.row.status !== 'pending'" type="text" size="mini"
+                                       @click="changeMemoStatus(scope.row, 'pending')">恢复待办</el-button>
+                            <el-button type="text" size="mini" @click="openMemoDialog(scope.row)">编辑</el-button>
+                            <el-button type="text" size="mini" class="danger-text" @click="removeMemo(scope.row)">删除</el-button>
+                        </template>
+                    </el-table-column>
+                </el-table>
+            </div>
+
             <!-- 第一层：持仓列表 -->
             <div v-if="view === 'holdings'" class="view-root">
                 <div class="view-head">
@@ -1818,6 +1939,78 @@
         <span slot="footer">
             <el-button size="small" @click="stockDialogVisible = false">取消</el-button>
             <el-button size="small" type="primary" :loading="saving" @click="submitStock">保存</el-button>
+        </span>
+    </el-dialog>
+
+    <!-- 备忘录：新增 / 编辑 -->
+    <el-dialog :title="memoEditingId ? '编辑备忘' : '新增备忘'" :visible.sync="memoDialogVisible"
+               width="540px" custom-class="cost-history-dialog" top="6vh" :close-on-click-modal="false"
+               append-to-body>
+        <el-form ref="memoForm" :model="memoForm" :rules="memoRules" label-width="90px" size="small">
+            <el-form-item label="代码" prop="code">
+                <el-autocomplete v-model.trim="memoForm.code" :fetch-suggestions="lookupMemo"
+                                 :debounce="250" :trigger-on-focus="false" value-key="code"
+                                 placeholder="输入代码/名称/拼音，如 600519" maxlength="32"
+                                 popper-class="stock-sug-popper" style="width: 100%"
+                                 @select="applyMemoSuggestion">
+                    <template slot-scope="{ item }">
+                        <div class="stock-sug">
+                            <span class="stock-sug-code">{{ item.code }}</span>
+                            <span class="stock-sug-name">{{ item.name }}</span>
+                            <span class="stock-sug-market">{{ item.exchange || item.market }}</span>
+                        </div>
+                    </template>
+                </el-autocomplete>
+            </el-form-item>
+            <el-form-item label="名称" prop="name">
+                <el-input v-model.trim="memoForm.name" maxlength="64" placeholder="股票名称"></el-input>
+            </el-form-item>
+            <el-row :gutter="12">
+                <el-col :span="12">
+                    <el-form-item label="市场" prop="market">
+                        <el-select v-model="memoForm.market" filterable allow-create default-first-option style="width: 100%">
+                            <el-option v-for="m in markets" :key="m" :label="m" :value="m"></el-option>
+                        </el-select>
+                    </el-form-item>
+                </el-col>
+                <el-col :span="12">
+                    <el-form-item label="数量" prop="quantity">
+                        <el-input-number v-model="memoForm.quantity" :min="1" :precision="0" :controls="false"
+                                         placeholder="可选" style="width: 100%"></el-input-number>
+                    </el-form-item>
+                </el-col>
+            </el-row>
+            <el-form-item label="方向" prop="side">
+                <el-radio-group v-model="memoForm.side" size="small">
+                    <el-radio-button label="buy">买入</el-radio-button>
+                    <el-radio-button label="sell">卖出</el-radio-button>
+                </el-radio-group>
+                <span class="muted memo-side-hint">{{ memoForm.side === 'buy' ? '想在这个价位买入' : '想在这个价位卖出' }}</span>
+            </el-form-item>
+            <el-form-item label="目标价位" prop="price">
+                <el-input-number v-model="memoForm.price" :min="0" :precision="4" :controls="false"
+                                 placeholder="价格" style="width: 100%"></el-input-number>
+            </el-form-item>
+            <el-form-item label="有效期">
+                <el-date-picker v-model="memoForm.expireDate" type="date" value-format="yyyy-MM-dd"
+                                placeholder="不填表示长期有效" clearable style="width: 100%"></el-date-picker>
+                <p class="muted memo-date-tip">过了有效期仍未完成的待办会在列表顶部提醒，可选「完成」或「取消」</p>
+            </el-form-item>
+            <el-form-item label="状态" prop="status">
+                <el-radio-group v-model="memoForm.status" size="small">
+                    <el-radio-button label="pending">待办</el-radio-button>
+                    <el-radio-button label="done">已完成</el-radio-button>
+                    <el-radio-button label="canceled">已取消</el-radio-button>
+                </el-radio-group>
+            </el-form-item>
+            <el-form-item label="备注">
+                <el-input v-model="memoForm.note" type="textarea" :rows="2" maxlength="500" show-word-limit
+                          placeholder="买入理由、卖出来自哪条计划等"></el-input>
+            </el-form-item>
+        </el-form>
+        <span slot="footer">
+            <el-button size="small" @click="memoDialogVisible = false">取消</el-button>
+            <el-button type="primary" size="small" :loading="saving" @click="submitMemo">保存</el-button>
         </span>
     </el-dialog>
 

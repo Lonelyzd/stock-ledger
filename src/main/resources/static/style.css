@@ -2935,3 +2935,66 @@ body {
         gap: 4px 6px;
     }
 }
+
+/* ---------- 备忘录：过期高亮 / 过期文案 / 状态 ---------- */
+.memo-expired-stat {
+    color: var(--up);
+    font-weight: 600;
+}
+
+.memo-expired-alerts {
+    border-color: #f0c9c9;
+    background: #fdf3f3;
+}
+
+.data-table .el-table__body tr.memo-expired > td {
+    background: #FDECEC !important;
+}
+
+.data-table .el-table__body tr.memo-expired:hover > td {
+    background: #FBE0E0 !important;
+}
+
+.data-table .el-table__body tr.memo-closed > td {
+    color: var(--text-3);
+}
+
+.data-table .el-table__body tr.memo-closed .stock-name {
+    color: var(--text-2);
+}
+
+.memo-price {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+}
+
+.memo-expired-text {
+    color: var(--up);
+    font-weight: 600;
+}
+
+.memo-expire-chip {
+    margin-left: 4px;
+}
+
+.memo-side-hint,
+.memo-date-tip {
+    font-size: 12px;
+    line-height: 1.5;
+    margin: 4px 0 0;
+}
+
+.muted-btn {
+    color: var(--text-3);
+}
+
+@media (max-width: 768px) {
+    /* 窄屏：备忘录状态分段四段等宽并允许换行 */
+    .view-head .status-switch {
+        flex-wrap: wrap;
+    }
+
+    .view-head .status-switch .status-switch-btn {
+        flex: 1 1 auto;
+    }
+}

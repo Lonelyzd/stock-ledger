@@ -162,3 +162,25 @@ CREATE TABLE IF NOT EXISTS wishlist_yield_grid (
     tiers      TEXT    NOT NULL,
     updated_at TEXT    NOT NULL
 );
+
+-- 备忘录：记录某只股票在什么价位买入 / 卖出，可设有效期（expire_date 为空表示长期有效），
+-- 状态 pending=待办 / done=已完成 / canceled=已取消（done_at 记录完成时间，非完成态为空）。
+-- 每条独立成行（同一只股票可有多条）；不参与导入导出，user_id 关联账户，删除用户时级联清理。
+CREATE TABLE IF NOT EXISTS memo (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code        TEXT    NOT NULL,
+    name        TEXT    NOT NULL,
+    market      TEXT    NOT NULL DEFAULT 'A股',
+    side        TEXT    NOT NULL CHECK (side IN ('buy', 'sell')),
+    price       REAL    NOT NULL CHECK (price > 0),
+    quantity    INTEGER CHECK (quantity IS NULL OR quantity > 0),
+    expire_date TEXT,
+    status      TEXT    NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done', 'canceled')),
+    note        TEXT,
+    created_at  TEXT    NOT NULL,
+    updated_at  TEXT    NOT NULL,
+    done_at     TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_memo_user ON memo(user_id, status, expire_date);
