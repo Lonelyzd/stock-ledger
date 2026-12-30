@@ -2243,7 +2243,44 @@
                 这只股票还没有交易记录，记一笔买入后就能看到成本曲线。
             </p>
             <template v-else-if="costHistory">
-                <div class="cost-chart" v-if="costChartSvg" v-html="costChartSvg"></div>
+                <div class="cost-chart" v-if="costChartSvg" v-html="costChartSvg"
+                     @mousemove="onCostChartMove" @mouseleave="onCostChartLeave"></div>
+                <!-- 悬停提示：固定在视口坐标上，避免被弹窗 body 的 overflow 裁切 -->
+                <div class="cost-hover-card" v-if="costHoverPoint" :style="costTipStyle">
+                    <div class="cost-hover-head">
+                        <span class="cost-hover-date">{{ costHoverPoint.date }}</span>
+                        <el-tag size="mini"
+                                :type="costHoverPoint.side === 'sell' ? 'danger' : (costHoverPoint.side === 'buy' ? '' : 'success')"
+                                disable-transitions>{{ costHoverPoint.sideText }}</el-tag>
+                    </div>
+                    <div class="cost-hover-row">
+                        <span class="cost-hover-label">成交价</span>
+                        <span class="cost-hover-value">{{ costHoverPoint.price === null ? '—' : money(costHoverPoint.price, 4) }}</span>
+                    </div>
+                    <div class="cost-hover-row">
+                        <span class="cost-hover-label">数量</span>
+                        <span class="cost-hover-value">{{ costHoverPoint.quantity ? money(costHoverPoint.quantity, 0) : '—' }}</span>
+                    </div>
+                    <div class="cost-hover-row">
+                        <span class="cost-hover-label">持仓</span>
+                        <span class="cost-hover-value">{{ money(costHoverPoint.positionAfter, 0) }}</span>
+                    </div>
+                    <div class="cost-hover-row">
+                        <span class="cost-hover-label">每股成本</span>
+                        <span class="cost-hover-value">
+                            <strong>{{ money(costHoverPoint.costPerShare, 4) }}</strong>
+                            <span v-if="costHoverDeltaText" class="cost-hover-delta" :class="pnlClass(costHoverPoint.costPerShareDelta)">{{ costHoverDeltaText }}</span>
+                        </span>
+                    </div>
+                    <div class="cost-hover-row">
+                        <span class="cost-hover-label">持仓成本</span>
+                        <span class="cost-hover-value">{{ money(costHoverPoint.costAmount) }}</span>
+                    </div>
+                    <div class="cost-hover-row">
+                        <span class="cost-hover-label">已实现盈亏</span>
+                        <span class="cost-hover-value" :class="pnlClass(costHoverPoint.realizedPnl)">{{ signed(costHoverPoint.realizedPnl) }}</span>
+                    </div>
+                </div>
                 <p class="muted cost-chart-hint">
                     横轴按交易先后排列；蓝点为买入，红点为卖出，绿点为按全部交易与分红算出的当前值。清仓期间没有「每股成本」，曲线断开。
                     <span v-if="costHistory.costBasis === 'dilutedDividend'">分红按到账日计入，只冲减其后各笔的成本，不会回溯改写更早的点。</span>

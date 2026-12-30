@@ -509,6 +509,11 @@
                 costHistoryDialogVisible: false,
                 costHistoryLoading: false,
                 costHistory: null,
+                /* 折线图悬停：costHoverIndex 为 costChart.points 的下标，-1 表示未悬停；
+                   costTipLeft/costTipTop 为提示卡片相对视口的像素坐标（fixed 定位，避免被弹窗 overflow 裁切） */
+                costHoverIndex: -1,
+                costTipLeft: 0,
+                costTipTop: 0,
 
                 /* ---------- 模拟加仓 / 减仓：只做试算，不落库 ---------- */
                 simulateDialogVisible: false,
@@ -1523,6 +1528,26 @@
                     return null;
                 }
             },
+            /* 当前悬停的点：未悬停或图表未就绪时返回 null */
+            costHoverPoint: function () {
+                var chart = this.costChart;
+                if (!chart || this.costHoverIndex < 0) {
+                    return null;
+                }
+                return chart.points[this.costHoverIndex] || null;
+            },
+            costTipStyle: function () {
+                return {
+                    position: 'fixed',
+                    left: Math.round(this.costTipLeft) + 'px',
+                    top: Math.round(this.costTipTop) + 'px'
+                };
+            },
+            /* 悬停点较上次每股成本的差价文案（含正负号，4 位小数） */
+            costHoverDeltaText: function () {
+                var point = this.costHoverPoint;
+                return point ? this.costDeltaText(point.costPerShareDelta) : '';
+            },
             buildCostChart: function () {
                 var history = this.costHistory;
                 if (!history || !history.points || !history.points.length) {
@@ -1591,11 +1616,23 @@
                         return;
                     }
                     var point = {
+                        index: index,
                         x: xOf(index),
                         y: yOf(value),
                         value: value,
                         current: !!p.current,
                         color: p.side === 'sell' ? '#f56c6c' : (p.side === 'buy' ? '#409eff' : '#67c23a'),
+                        /* 悬停提示用的数据：全部取自后端 CostHistoryResponse.Point，文案与弹窗表格一致 */
+                        date: p.date || '',
+                        side: p.side,
+                        sideText: self.sideLabel(p.side),
+                        quantity: p.quantity === null || p.quantity === undefined ? null : Number(p.quantity),
+                        price: toNumber(p.price),
+                        positionAfter: toNumber(p.positionAfter),
+                        costPerShare: value,
+                        costPerShareDelta: toNumber(p.costPerShareDelta),
+                        costAmount: toNumber(p.costAmount),
+                        realizedPnl: toNumber(p.realizedPnl),
                         title: (p.date || '') + ' ' + self.sideLabel(p.side)
                             + (p.quantity ? ' ' + p.quantity + ' 股' : '')
                             + ' · 每股成本 ' + value.toFixed(4)
@@ -1643,6 +1680,7 @@
                 if (!chart) {
                     return '';
                 }
+                var self = this;
                 function esc(value) {
                     return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, function (c) {
                         return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -1681,11 +1719,23 @@
                     out.push('<path d="' + esc(line) + '" fill="none" stroke="#409eff" stroke-width="2"'
                         + ' stroke-linejoin="round" stroke-linecap="round"></path>');
                 });
-                chart.points.forEach(function (point) {
+                /* 悬停时的引导线和放大环：由 costHoverPoint 驱动，随悬停点变化重绘 */
+                var hoverPoint = self.costHoverPoint;
+                if (hoverPoint) {
+                    out.push('<line x1="' + round(hoverPoint.x) + '" x2="' + round(hoverPoint.x)
+                        + '" y1="' + round(chart.plot.top) + '" y2="' + round(chart.plot.top + chart.plot.height)
+                        + '" stroke="#409eff" stroke-opacity="0.45" stroke-dasharray="3 3"></line>');
+                }
+                chart.points.forEach(function (point, index) {
                     out.push('<circle cx="' + round(point.x) + '" cy="' + round(point.y) + '" r="'
                         + (point.current ? 4 : 2.6) + '" fill="' + esc(point.color)
-                        + '" stroke="#fff" stroke-width="1"><title>' + esc(point.title) + '</title></circle>');
+                        + '" stroke="#fff" stroke-width="1"></circle>');
                 });
+                if (hoverPoint) {
+                    out.push('<circle cx="' + round(hoverPoint.x) + '" cy="' + round(hoverPoint.y)
+                        + '" r="6" fill="none" stroke="' + esc(hoverPoint.color)
+                        + '" stroke-width="2" stroke-opacity="0.75" pointer-events="none"></circle>');
+                }
                 chart.xLabels.forEach(function (label) {
                     out.push('<text x="' + round(label.x) + '" y="' + (chart.height - 10) + '" text-anchor="'
                         + esc(label.anchor) + '" class="cost-chart-axis">' + esc(label.text) + '</text>');
@@ -4267,9 +4317,78 @@
                 if (!row || !row.id) {
                     return;
                 }
+                this.costHoverIndex = -1;
                 this.costHistoryDialogVisible = true;
                 this.costHistory = null;
                 this.loadCostHistory(row.id);
+            },
+            /* 折线图悬停：按绘图区坐标就近高亮点（2.6px 的点直接命中太细），
+               同时按吸附后的点定位提示卡片。提示用 fixed 定位，不受弹窗 overflow 裁切。 */
+            onCostChartMove: function (event) {
+                var chart = this.costChart;
+                if (!chart) {
+                    return;
+                }
+                var svg = event && event.currentTarget ? event.currentTarget.querySelector('svg.cost-chart-svg')
+                    : null;
+                if (!svg || !svg.getBoundingClientRect) {
+                    return;
+                }
+                var rect = svg.getBoundingClientRect();
+                if (!rect.width || !rect.height) {
+                    return;
+                }
+                var scale = Math.min(rect.width / chart.width, rect.height / chart.height);
+                var offsetX = (rect.width - chart.width * scale) / 2;
+                var offsetY = (rect.height - chart.height * scale) / 2;
+                var svgX = (event.clientX - rect.left - offsetX) / scale;
+                var svgY = (event.clientY - rect.top - offsetY) / scale;
+                var points = chart.points || [];
+                var nearest = null;
+                var nearestDist = Infinity;
+                for (var i = 0; i < points.length; i++) {
+                    var dx = points[i].x - svgX;
+                    var dy = points[i].y - svgY;
+                    var dist = dx * dx + dy * dy;
+                    if (dist < nearestDist) {
+                        nearestDist = dist;
+                        nearest = i;
+                    }
+                }
+                /* 距离阈值（SVG 坐标）：20px 以内才吸附，避免鼠标在两簇点之间时仍显示远处提示 */
+                if (nearest === null || nearestDist > 20 * 20) {
+                    this.costHoverIndex = -1;
+                    return;
+                }
+                /* 悬停点变化时赋值即可：costHoverPoint / costChartSvg 均为依赖它的计算属性，
+                   会自动重绘「高亮点引导线 + 放大环」并更新提示卡片内容 */
+                this.costHoverIndex = nearest;
+                var point = points[nearest];
+                /* 卡片真实宽高交给 CSS 固定（.cost-hover-card），这里按固定值估算定位，避免先渲染再测量抖动 */
+                var cardW = 240;
+                var cardH = 182;
+                var px = rect.left + offsetX + point.x * scale;
+                var py = rect.top + offsetY + point.y * scale;
+                var margin = 10;
+                var viewportW = window.innerWidth || document.documentElement.clientWidth || 0;
+                var viewportH = window.innerHeight || document.documentElement.clientHeight || 0;
+                var left = px + 14;
+                if (left + cardW + margin > viewportW) {
+                    left = px - 14 - cardW;
+                }
+                if (left < margin) {
+                    left = margin;
+                }
+                var below = py + 14 + cardH + margin > viewportH;
+                var top = below ? py - 14 - cardH : py + 14;
+                if (top < margin) {
+                    top = margin;
+                }
+                this.costTipLeft = left;
+                this.costTipTop = top;
+            },
+            onCostChartLeave: function () {
+                this.costHoverIndex = -1;
             },
             loadCostHistory: function (stockId) {
                 var self = this;

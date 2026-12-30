@@ -1484,6 +1484,8 @@ body {
     border-radius: 6px;
     background: #FFFFFF;
     padding: 4px 2px 0;
+    /* 悬停时显示放大环与引导线；禁止选中避免拖动时误选 */
+    cursor: crosshair;
 }
 
 .cost-chart-svg {
@@ -1511,6 +1513,60 @@ body {
     margin: 8px 2px 10px;
     font-size: 12px;
     line-height: 1.6;
+}
+
+/* 悬停提示卡片：width / height 与 app.js 的 cardW / cardH 保持一致，定位按此估算 */
+.cost-hover-card {
+    width: 240px;
+    height: 182px;
+    box-sizing: border-box;
+    padding: 10px 12px;
+    background: #FFFFFF;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+    pointer-events: none;
+    z-index: 3000;
+}
+
+.cost-hover-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--soft-line);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+}
+
+.cost-hover-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    line-height: 1.75;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.cost-hover-label {
+    color: var(--text-3);
+    flex: 0 0 auto;
+}
+
+.cost-hover-value {
+    color: var(--text);
+    text-align: right;
+    white-space: nowrap;
+}
+
+.cost-hover-delta {
+    margin-left: 4px;
+    font-size: 11px;
 }
 
 .cost-history-table .el-tag {
